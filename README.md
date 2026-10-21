@@ -2,7 +2,7 @@
 
 A camera-based sign recognition system for a 4WD delivery robot, built with YOLOv8.
 
-> **Current stage:** Midterm (SEE → RECOGNIZE). The vision system is complete. Robot integration, decision logic, motor control, and autonomous behavior belong to the Final stage (SEE → DECIDE → ACT) and are marked **[Final]**.
+> **Current stage:** Midterm (SEE → RECOGNIZE). The Computer Vision system is complete and includes simulated decision logic that displays the possible robot action based on the detected sign. Physical robot integration, motor control, and autonomous movement will be implemented during the **Final stage (SEE → RECOGNIZE → DECIDE → ACT)**.**.
 
 ## Group Members
 
