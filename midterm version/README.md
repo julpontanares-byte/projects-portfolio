@@ -2,7 +2,7 @@
 
 A camera-based sign recognition system for a 4WD delivery robot, built with YOLOv8.
 
-> **Current stage:** Midterm (SEE → RECOGNIZE). The vision system is complete. Robot integration, decision logic, motor control, and autonomous behavior belong to the Final stage (SEE → DECIDE → ACT) and are marked **[Final]**.
+> **Current stage:** Midterm (SEE → RECOGNIZE). The Computer Vision system is complete and includes simulated decision logic that displays the possible robot action based on the detected sign. Physical robot integration, motor control, and autonomous movement will be implemented during the **Final stage (SEE → RECOGNIZE → DECIDE → ACT)**.
 
 ## Group Members
 
@@ -143,7 +143,7 @@ See [`dataset/README.md`](dataset/README.md) for the cleaning procedure, per-spl
 
 ## System Architecture / Workflow
 
-**Midterm:** Camera frame or image → Preprocessing → YOLOv8 inference → Detections (box, class, confidence) → Visual output.
+**Midterm:** Camera frame or image → Preprocessing → YOLOv8 inference → Detections (box, class, confidence) → Visual output → Simulated decision logic.
 
 **Final [Final]:** Camera → YOLOv8 → Recognized sign → Decision logic → Command to controller → Motor driver → Motors → Robot action.
 
@@ -204,7 +204,7 @@ The unseen test set must not be used for training, validation, or tuning, so the
 | Test split (104 images) | 0.923 | 0.932 | 0.957 | 0.812 |
 | Unseen set (35 images) | 0.747 | 0.329 | 0.327 | 0.211 |
 
-The model performs very well on the held-out test split but drops sharply on the unseen photos, which contain real signs with designs, sizes, and lighting unlike the training images. `slippery_floor` generalizes well (mAP@0.5 of 0.995 on the unseen set), while men's restroom, women's restroom, and no-entry signs are often missed or labeled `exit`. Each unseen class has only 6 to 8 instances, so these scores are indicative. Details are in [`models/README.md`](models/README.md).
+The model performs very well on the held-out test split but drops sharply on the unseen photos. The slippery_floor class generalizes well, with an mAP@0.5 of 0.995, while exit, mens_restroom, womens_restroom, and no_entry are more difficult to recognize under unseen conditions. Because each unseen class contains only a small number of examples, these results should be treated as an indication of generalization performance rather than a final conclusion. Details are in [`models/README.md`](models/README.md).
 
 | Training curves | Test split confusion matrix | Unseen set confusion matrix |
 |---|---|---|
@@ -214,9 +214,9 @@ All result files are in [`results/`](results/).
 
 ## Project Status
 
-- **Done (Midterm):** dataset preparation, model training, evaluation on the test and unseen sets, and project documentation.
-- **In progress (Midterm):** live demonstration evidence (screenshots in `results/demo/`) and the Midterm report.
-- **Not started [Final]:** robot hardware, decision logic, motor control, autonomous behavior, and the two demonstration videos.
+- **Done (Midterm):** dataset preparation, model training, test and unseen evaluation, Computer Vision pipeline, simulated decision logic, and project documentation.
+- **In progress (Midterm):** live webcam demonstration evidence, screenshots in results/demo/, and Midterm report.
+- **Not started [Final]:** physical robot hardware integration, motor control, autonomous movement, and Final demonstration videos.
 
 ## Known Limitations
 
