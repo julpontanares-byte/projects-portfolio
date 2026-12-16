@@ -1,0 +1,60 @@
+# ============================================================
+# BuzzBee - .gitignore  (place at the REPOSITORY ROOT: BuzzBee/.gitignore)
+# ============================================================
+
+# ---- Raw / original downloaded datasets (NOT pushed; only the prepared dataset/ is) ----
+**/dataset_raw/
+**/dataset_downloads/
+*.zip
+*.rar
+*.7z
+
+# ---- Training output and caches (Ultralytics) ----
+# Copy the plots/CSVs you want to keep into results/training/ yourself.
+**/runs/
+*.cache
+wandb/
+
+# ---- Model weights: keep only the final model ----
+*.pt
+*.pth
+*.onnx
+*.engine
+*.tflite
+!**/models/best.pt
+
+# ---- Secrets (a Roboflow API key must never be committed) ----
+.env
+*.env
+**/secrets*
+**/*api_key*
+
+# ---- Python ----
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+.ipynb_checkpoints/
+*.egg-info/
+
+# ---- Large demo videos: GitHub rejects files over 100 MB ----
+# Upload videos to Drive/YouTube and link them in demonstration/README.md.
+# To commit a SMALL clip anyway, remove its extension from this list or use: git add -f <file>
+*.mp4
+*.avi
+*.mov
+*.mkv
+
+# ---- Arduino / ESP32 build output ----
+build/
+.pio/
+
+# ---- Editors and OS ----
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+*.log
+*.tmp
