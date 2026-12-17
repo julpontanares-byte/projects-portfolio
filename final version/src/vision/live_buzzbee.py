@@ -6,9 +6,10 @@ live_buzzbee.py - BuzzBee delivery robot: SEE (camera + YOLO) -> DECIDE (state m
   python src/vision/live_buzzbee.py --app droidcam --phone-ip 192.168.1.5     # DroidCam app (port 4747)
   python src/vision/live_buzzbee.py --source http://192.168.1.5:8080/video   # or give any stream URL yourself
   python src/vision/live_buzzbee.py --source dataset/test/images --shuffle     # replay still images (no camera)
+  python live_buzzbee_esp.py --app ipwebcam --phone-ip 192.168.1.5 --esp-ip 192.168.1.60   # full robot
   python src/vision/live_buzzbee.py --selftest                         # checks the decision logic, no camera needed
 
-Keys:  SPACE = Start / Start again   E = EMERGENCY STOP   S = screenshot   F = fullscreen on/off   Q or ESC = quit
+Keys:  SPACE = Start / Start again   D = change destination (while stopped)   E = EMERGENCY STOP   S = screenshot   F = fullscreen on/off   Q or ESC = quit
 
 THE RULES (what the robot does)
   men's / women's restroom = the two target destinations. BOTH must be reached, in whatever order the camera sees them.
@@ -31,6 +32,7 @@ DISTANCE: "reached" = the sign's box height is >= --reach-h of the frame height 
 import argparse
 import csv
 import random
+import socket
 import sys
 import threading
 import time
@@ -40,6 +42,11 @@ from datetime import datetime
 from pathlib import Path
 
 TARGETS = {"mens_restroom": "Men's Restroom", "womens_restroom": "Women's Restroom"}
+# Destination choices: which restroom(s) BuzzBee must deliver to before it goes to the exit.
+#   both = men's + women's (any order)   mens / womens = just one   exit = no delivery, go straight to the exit
+DESTS = {"both": ["mens_restroom", "womens_restroom"], "mens": ["mens_restroom"],
+         "womens": ["womens_restroom"], "exit": []}
+DEST_ORDER = ["both", "mens", "womens", "exit"]
 CLASSES = ["exit", "mens_restroom", "womens_restroom", "no_entry", "slippery_floor"]
 IMG_EXT = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
 
@@ -95,8 +102,9 @@ class Track:
 
 
 class Brain:
-    def __init__(self, cfg=None, autostart=False):
+    def __init__(self, cfg=None, autostart=False, dest="both"):
         self.cfg = cfg or Config()
+        self.dest, self.targets = dest, list(DESTS[dest])
         self.seen = defaultdict(Track)
         self.near = defaultdict(Track)
         self.ne_absent = 0
@@ -121,12 +129,24 @@ class Brain:
     def estop(self):
         self.state = "ESTOP"
 
+    def set_dest(self, name):
+        """Change the destination. Only allowed while the robot is stopped."""
+        if self.state not in ("READY", "FINISHED", "LOST", "ESTOP"):
+            print("Destination can only be changed while stopped (E = emergency stop first).")
+            return False
+        self.dest, self.targets, self.delivered = name, list(DESTS[name]), []
+        print(f"[DEST] {name}: " + (" + ".join(TARGETS[c] for c in self.targets) + " -> Exit" if self.targets else "Exit only"))
+        return True
+
+    def next_dest(self):
+        self.set_dest(DEST_ORDER[(DEST_ORDER.index(self.dest) + 1) % len(DEST_ORDER)])
+
     # ---- helpers
     def _thr(self, c):
         return {"no_entry": self.cfg.noentry_h, "slippery_floor": self.cfg.slow_h}.get(c, self.cfg.reach_h)
 
     def _pending(self):
-        return [c for c in TARGETS if c not in self.delivered]
+        return [c for c in self.targets if c not in self.delivered]
 
     def update(self, dets, t):
         cfg = self.cfg
@@ -179,8 +199,7 @@ class Brain:
         for c in sorted(self._pending(), key=lambda c: -best.get(c, 0)):
             if reached(c):
                 self.delivered.append(c)
-                first = len(self.delivered) == 1
-                self.dwell_msg = "First BuzzBee Delivery Done!" if first else "All BuzzBee Delivery Done!"
+                self.dwell_msg = "All BuzzBee Delivery Done!" if not self._pending() else "First BuzzBee Delivery Done!"
                 self.state, self.until = "DWELL", t + cfg.dwell
                 return Decision("STOP", "DWELL", self.dwell_msg, TARGETS[c], ["BEEP"])
         if reached("exit"):
@@ -197,6 +216,9 @@ class Brain:
             return Decision("GO", "RUNNING", f"Heading to {TARGETS[pend_seen[0]]}")
         if done_seen:
             return Decision("GO", "RUNNING", "BuzzBee's Done There")
+        other_seen = [c for c in TARGETS if c not in self.targets and conf(c)]
+        if other_seen:
+            return Decision("GO", "RUNNING", f"{TARGETS[other_seen[0]]} - not the assigned destination")
         if not self._pending():
             return Decision("GO", "RUNNING", "Heading to the Exit")
         return Decision("GO", "RUNNING", "BuzzBee is searching")
@@ -204,18 +226,42 @@ class Brain:
 
 # =============================================================================== ACT
 class Commander:
-    """Sends commands to the robot. Now: prints them. Later: write to the ESP32 (Wi-Fi/serial) here."""
+    """Sends GO / SLOW / STOP / TURN / BEEP to the ESP32 over UDP.
+    Without --esp-ip it only prints the commands (dry run, same as before)."""
+    HEARTBEAT = 0.1      # resend the current command this often; the ESP32 stops if it hears nothing for 0.5 s
 
-    def __init__(self):
+    def __init__(self, esp_ip=None, port=4210):
+        self.addr = (esp_ip, port) if esp_ip else None
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM) if esp_ip else None
         self.last = None
+        self.last_tx = 0.0
+        if self.addr:
+            print(f"[CMD] sending to ESP32 at {esp_ip}:{port}")
+        else:
+            print("[CMD] dry run (no --esp-ip): commands are only printed")
+
+    def _tx(self, cmd):
+        if self.sock:
+            try:
+                self.sock.sendto(cmd.encode(), self.addr)
+            except OSError as e:
+                print(f"[CMD] send failed: {e}")
 
     def send(self, cmd):
+        now = time.monotonic()
         if cmd != self.last:
             print(f"[CMD] {cmd}")
             self.last = cmd
+            self._tx(cmd)
+            self.last_tx = now
+        elif now - self.last_tx >= self.HEARTBEAT:
+            self._tx(cmd)
+            self.last_tx = now
 
     def one_shot(self, cmd):
         print(f"[CMD] {cmd}")
+        for _ in range(2):            # UDP can drop a packet, so send twice
+            self._tx(cmd)
 
 
 # =============================================================================== SEE
@@ -370,18 +416,21 @@ def draw(cv2, frame, dets, dec, brain, fps, lat_ms, cmd, tag="", W=1280, H=720):
         if key == "exit":
             done = brain.state == "FINISHED"
             txt = f"{label}: " + ("DONE" if done else "waiting")
+        elif key not in brain.targets:
+            done = False
+            txt = f"{label}: not assigned"
         else:
             done = key in brain.delivered
             txt = f"{label}: " + (f"DELIVERED (#{brain.delivered.index(key) + 1})" if done else "waiting")
         cv2.rectangle(cv, (x, cy), (x + cw, cy + ch), (70, 160, 60) if done else (72, 70, 68), -1)
         put_fit(cv2, cv, txt, x + int(14 * k), cy + int(ch * 0.68), cw - int(28 * k), 0.85 * k, (255, 255, 255) if done else (200, 200, 200))
     y2 = cy + ch + int(ph * 0.25)
-    put_fit(cv2, cv, f"STATE: {dec.state}     CMD: {cmd}", m, y2, int(W * 0.62), 0.9 * k)
+    put_fit(cv2, cv, f"DEST: {brain.dest.upper()}   STATE: {dec.state}   CMD: {cmd}", m, y2, int(W * 0.62), 0.9 * k)
     put_right(cv2, cv, f"{fps:.0f} FPS | {lat_ms:.0f} ms", W - m, y2, int(W * 0.3), 0.9 * k, (200, 255, 200))
     y3 = H - int(ph * 0.08)
     if tag:
         put_fit(cv2, cv, tag, m, y3, int(W * 0.42), 0.6 * k, (190, 190, 190), 1)
-    put_right(cv2, cv, "SPACE start | E emergency stop | S screenshot | F fullscreen | Q quit", W - m, y3,
+    put_right(cv2, cv, "SPACE start | D destination | E emergency stop | S screenshot | F fullscreen | Q quit", W - m, y3,
               int(W * 0.55), 0.6 * k, (190, 190, 190), 1)
     return cv
 
@@ -409,7 +458,7 @@ def run(a, detector=None):
     import cv2
     cfg = Config(a.n_confirm, a.n_reach, a.reach_h, a.noentry_h, a.slow_h, a.pause, a.dwell,
                  a.turn_clear, 5, a.turn_timeout)
-    brain, cmdr = Brain(cfg, autostart=a.autostart), Commander()
+    brain, cmdr = Brain(cfg, autostart=a.autostart, dest=a.dest), Commander(a.esp_ip, a.esp_port)
     if detector is None:
         detector = YoloDetector(a.model, a.conf, a.imgsz, a.device)
     s = str(a.source)
@@ -449,6 +498,8 @@ def run(a, detector=None):
         elif k in (ord("e"), ord("E")):
             brain.estop()
             cmdr.send("STOP")
+        elif k in (ord("d"), ord("D")):
+            brain.next_dest()
         elif k in (ord("f"), ord("F")):
             full[0] = not full[0]
             cv2.setWindowProperty(win, cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_FULLSCREEN if full[0] else cv2.WINDOW_NORMAL)
@@ -461,7 +512,7 @@ def run(a, detector=None):
             print("saved", fn.name + ".png")
         return k in (ord("q"), 27)
 
-    print("BuzzBee ready. SPACE = start, E = emergency stop, S = screenshot, F = fullscreen, Q/ESC = quit.")
+    print("BuzzBee ready. SPACE = start, D = change destination, E = emergency stop, S = screenshot, F = fullscreen, Q/ESC = quit.")
     try:
         while True:
             if grab:
@@ -576,6 +627,23 @@ def selftest():
     b.start(); feed([], 0.3)
     feed(["no_entry"], 0.5); feed([], 1.7)
     check(feed(["no_entry"], 21.0), "STOP", "lost", "turn cannot clear the sign for 20 s -> STOP (lost)")
+    # ---- single destination: women's restroom only
+    b = Brain(cfg, autostart=True, dest="womens")
+    t[0] = 0.0
+    check(feed([]), "GO", "searching", "dest=womens: drives, searching")
+    check(feed(["mens_restroom"], 0.5), "GO", "not the assigned destination", "dest=womens: men's sign is ignored")
+    check(feed(["womens_restroom"], 0.5), "STOP", "All BuzzBee Delivery Done!", "dest=womens: one delivery = all done")
+    check(feed([], 3.2), "GO", "Heading to the Exit", "dest=womens: then heads to exit")
+    check(feed(["exit"], 0.6), "STOP", "Done for the Day!", "dest=womens: exit -> done")
+    assert b.set_dest("mens") and b.targets == ["mens_restroom"]
+    # ---- exit only
+    b = Brain(cfg, autostart=True, dest="exit")
+    t[0] = 0.0
+    check(feed(["mens_restroom"], 0.5), "GO", "not the assigned destination", "dest=exit: restroom sign ignored")
+    check(feed(["exit"], 0.6), "STOP", "Done for the Day!", "dest=exit: exit reached -> done")
+    # ---- cannot change destination while driving
+    b = Brain(cfg, autostart=True)
+    assert not b.set_dest("exit") and b.dest == "both"
     print("\nALL DECISION-LOGIC CHECKS PASSED")
 
 
@@ -587,6 +655,10 @@ def main():
     ap.add_argument("--port", type=int, default=None, help="override the app's default port")
     ap.add_argument("--path", default=None, help="override the video path, e.g. /videofeed")
     ap.add_argument("--model", default="models/best.pt")
+    ap.add_argument("--dest", choices=list(DESTS), default="both",
+                    help="both = men's + women's restroom then exit | mens | womens | exit (press D to change while stopped)")
+    ap.add_argument("--esp-ip", default=None, help="ESP32 IP address (printed in its Serial Monitor); omit for dry run")
+    ap.add_argument("--esp-port", type=int, default=4210)
     ap.add_argument("--conf", type=float, default=0.5)
     ap.add_argument("--imgsz", type=int, default=640)
     ap.add_argument("--device", default=None, help="e.g. 0 for GPU, cpu")
