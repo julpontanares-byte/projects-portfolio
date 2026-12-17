@@ -5,6 +5,7 @@ live_buzzbee.py - BuzzBee delivery robot: SEE (camera + YOLO) -> DECIDE (state m
   python src/vision/live_buzzbee.py --app ipwebcam --phone-ip 192.168.1.5     # IP Webcam app (port 8080)
   python src/vision/live_buzzbee.py --app droidcam --phone-ip 192.168.1.5     # DroidCam app (port 4747)
   python src/vision/live_buzzbee.py --source http://192.168.1.5:8080/video   # or give any stream URL yourself
+  python src/vision/live_buzzbee.py --source dataset/test/images --shuffle     # replay still images (no camera)
   python src/vision/live_buzzbee.py --selftest                         # checks the decision logic, no camera needed
 
 Keys:  SPACE = Start / Start again     E = EMERGENCY STOP     S = screenshot     Q or ESC = quit
@@ -29,6 +30,7 @@ DISTANCE: "reached" = the sign's box height is >= --reach-h of the frame height 
 """
 import argparse
 import csv
+import random
 import sys
 import threading
 import time
@@ -39,6 +41,7 @@ from pathlib import Path
 
 TARGETS = {"mens_restroom": "Men's Restroom", "womens_restroom": "Women's Restroom"}
 CLASSES = ["exit", "mens_restroom", "womens_restroom", "no_entry", "slippery_floor"]
+IMG_EXT = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
 
 
 # =============================================================================== DECIDE
@@ -256,6 +259,55 @@ class LatestFrame:
         self.alive = False
 
 
+class ImageFolder:
+    """Plays a folder of still images like a camera: each image is repeated --hold frames, so the
+    'seen N frames in a row' rules work. If a labels/ folder sits next to images/, the true class is shown."""
+
+    def __init__(self, cv2, path, hold=8, shuffle=False):
+        self.cv2, self.hold, self.i, self.n, self.cur, self.new = cv2, max(1, hold), 0, 0, None, False
+        pth = Path(path)
+        self.files = [pth] if pth.is_file() else sorted(f for f in pth.iterdir() if f.suffix.lower() in IMG_EXT)
+        if shuffle:
+            random.Random(0).shuffle(self.files)
+
+    def isOpened(self):
+        return bool(self.files)
+
+    def set(self, *a):
+        pass
+
+    def release(self):
+        pass
+
+    def truth(self):
+        f = self.files[min(self.i, len(self.files) - 1)]
+        lab = f.parent.parent / "labels" / (f.stem + ".txt")
+        if not lab.exists():
+            return ""
+        ids = sorted({int(l.split()[0]) for l in lab.read_text().splitlines() if l.strip()})
+        return ",".join(CLASSES[i] for i in ids if i < len(CLASSES))
+
+    def tag(self):
+        f = self.files[min(self.i, len(self.files) - 1)]
+        t = self.truth()
+        return f"{f.name[:28]}" + (f" (truth: {t})" if t else "")
+
+    def read(self):
+        while self.cur is None:
+            if self.i >= len(self.files):
+                return False, None
+            self.cur = self.cv2.imread(str(self.files[self.i]))
+            if self.cur is None:
+                self.i += 1
+            else:
+                self.new = True
+        frame = self.cur.copy()
+        self.n += 1
+        if self.n >= self.hold:
+            self.i, self.n, self.cur = self.i + 1, 0, None
+        return True, frame
+
+
 # =============================================================================== DISPLAY
 COLORS = {"GO": (70, 160, 60), "SLOW": (0, 165, 255), "STOP": (50, 50, 220), "TURN": (180, 80, 160)}
 BOX = {"exit": (80, 200, 80), "mens_restroom": (230, 160, 40), "womens_restroom": (200, 90, 230),
@@ -268,7 +320,7 @@ def put_fit(cv2, img, text, x, y, max_w, scale=0.8, color=(255, 255, 255), thick
     cv2.putText(img, text, (x, y), cv2.FONT_HERSHEY_SIMPLEX, scale, color, thick, cv2.LINE_AA)
 
 
-def draw(cv2, frame, dets, dec, brain, fps, lat_ms, cmd):
+def draw(cv2, frame, dets, dec, brain, fps, lat_ms, cmd, tag=""):
     H, W = frame.shape[:2]
     for d in dets:
         x1, y1, x2, y2 = map(int, d.box)
@@ -284,7 +336,7 @@ def draw(cv2, frame, dets, dec, brain, fps, lat_ms, cmd):
     ph = 30
     cv2.rectangle(frame, (0, H - ph), (W, H), (30, 30, 30), -1)
     mk = lambda c: "[x]" if c in brain.delivered else "[ ]"
-    line = f"Men's {mk('mens_restroom')}  Women's {mk('womens_restroom')} | {dec.state} | CMD {cmd} | {fps:.0f} FPS {lat_ms:.0f} ms"
+    line = f"Men's {mk('mens_restroom')}  Women's {mk('womens_restroom')} | {dec.state} | CMD {cmd} | {fps:.0f} FPS {lat_ms:.0f} ms" + (f" | {tag}" if tag else "")
     put_fit(cv2, frame, line, 8, H - 9, W - 16, 0.6)
     return frame
 
@@ -315,8 +367,10 @@ def run(a, detector=None):
     brain, cmdr = Brain(cfg, autostart=a.autostart), Commander()
     if detector is None:
         detector = YoloDetector(a.model, a.conf, a.imgsz, a.device)
-    src = int(a.source) if str(a.source).isdigit() else a.source
-    cap = cv2.VideoCapture(src)
+    s = str(a.source)
+    folder = (not s.isdigit()) and Path(s).exists() and (Path(s).is_dir() or Path(s).suffix.lower() in IMG_EXT)
+    src = int(s) if s.isdigit() else a.source
+    cap = ImageFolder(cv2, a.source, a.hold, a.shuffle) if folder else cv2.VideoCapture(src)
     if not cap.isOpened():
         sys.exit(f"Cannot open video source {a.source}\n"
                 "Phone stream: check the app is started ('Start server'), phone and laptop are on the SAME Wi-Fi,\n"
@@ -324,6 +378,8 @@ def run(a, detector=None):
     cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
     is_stream = isinstance(src, int) or str(src).lower().startswith(("http", "rtsp"))
     threaded = is_stream if a.threaded is None else a.threaded
+    fps_cap = a.fps if a.fps else (5.0 if folder else 0.0)     # still images are replayed slowly enough to watch
+    next_t = 0.0
     grab = LatestFrame(cap) if threaded else None
 
     logdir = Path(a.log_dir)
@@ -352,10 +408,17 @@ def run(a, detector=None):
                     continue
                 last_seq, frame = seq, frame.copy()
             else:
+                if fps_cap:
+                    time.sleep(max(0.0, next_t - time.monotonic()))
+                    next_t = time.monotonic() + 1.0 / fps_cap
                 ok, frame = cap.read()
                 if not ok:
+                    print("End of images." if folder else "Video ended.")
                     break
                 ts = time.monotonic()
+                if folder and cap.new:
+                    cap.new = False
+                    print(f"[IMG] {cap.tag()}")
             dets = detector(frame)
             now = time.monotonic()
             dec = brain.update(dets, now)
@@ -374,7 +437,7 @@ def run(a, detector=None):
                 print(f"[{dec.state}] {dec.banner}" + (f"  ({dec.sub})" if dec.sub else ""))
             if a.headless:
                 continue
-            out = draw(cv2, frame, dets, dec, brain, fps, lat, dec.cmd)
+            out = draw(cv2, frame, dets, dec, brain, fps, lat, dec.cmd, cap.tag() if folder else "")
             cv2.imshow(win, out)
             k = cv2.waitKey(1) & 0xFF
             if k in (ord("q"), 27) or cv2.getWindowProperty(win, cv2.WND_PROP_VISIBLE) < 1:
@@ -477,6 +540,9 @@ def main():
     ap.add_argument("--turn-clear", type=int, default=Config.turn_clear)
     ap.add_argument("--turn-timeout", type=float, default=Config.turn_timeout)
     ap.add_argument("--frame-timeout", type=float, default=1.0)
+    ap.add_argument("--hold", type=int, default=15, help="folder source: frames each image is shown")
+    ap.add_argument("--shuffle", action="store_true", help="folder source: random order instead of sorted")
+    ap.add_argument("--fps", type=float, default=None, help="limit the loop speed (folder source default: 5)")
     ap.add_argument("--autostart", action="store_true", help="skip the READY state (for tests only)")
     ap.add_argument("--headless", action="store_true", help="no window (tests)")
     ap.add_argument("--threaded", dest="threaded", action="store_true", default=None)
