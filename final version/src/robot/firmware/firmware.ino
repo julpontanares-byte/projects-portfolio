@@ -12,8 +12,8 @@
 #include <WiFi.h>
 #include <WiFiUdp.h>
 
-const char* WIFI_SSID = "MSI 2984";
-const char* WIFI_PASS = "qwertyuiop";
+const char* WIFI_SSID = "YOUR_WIFI";
+const char* WIFI_PASS = "YOUR_PASSWORD";
 const int   UDP_PORT  = 4210;
 
 const int ENA = 27, IN1 = 14, IN2 = 32;
@@ -49,8 +49,16 @@ void pwmWrite(int pin, int duty) {
 #endif
 }
 
+// If the car drives the wrong way, flip these (true = reverse that side's direction).
+// Car goes BACKWARD on GO  -> set both to true.
+// Only one side is wrong (car curves/spins on GO) -> flip just that side.
+const bool INVERT_LEFT  = true;
+const bool INVERT_RIGHT = true;
+
 // left/right: -255..255 (negative = backward)
 void drive(int left, int right) {
+  if (INVERT_LEFT)  left  = -left;
+  if (INVERT_RIGHT) right = -right;
   digitalWrite(IN1, left > 0);  digitalWrite(IN2, left < 0);  pwmWrite(ENA, abs(left));
   digitalWrite(IN3, right > 0); digitalWrite(IN4, right < 0); pwmWrite(ENB, abs(right));
 }
