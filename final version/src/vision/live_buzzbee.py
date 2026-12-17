@@ -8,7 +8,7 @@ live_buzzbee.py - BuzzBee delivery robot: SEE (camera + YOLO) -> DECIDE (state m
   python src/vision/live_buzzbee.py --source dataset/test/images --shuffle     # replay still images (no camera)
   python src/vision/live_buzzbee.py --selftest                         # checks the decision logic, no camera needed
 
-Keys:  SPACE = Start / Start again     E = EMERGENCY STOP     S = screenshot     Q or ESC = quit
+Keys:  SPACE = Start / Start again   E = EMERGENCY STOP   S = screenshot   F = fullscreen on/off   Q or ESC = quit
 
 THE RULES (what the robot does)
   men's / women's restroom = the two target destinations. BOTH must be reached, in whatever order the camera sees them.
@@ -320,25 +320,70 @@ def put_fit(cv2, img, text, x, y, max_w, scale=0.8, color=(255, 255, 255), thick
     cv2.putText(img, text, (x, y), cv2.FONT_HERSHEY_SIMPLEX, scale, color, thick, cv2.LINE_AA)
 
 
-def draw(cv2, frame, dets, dec, brain, fps, lat_ms, cmd, tag=""):
-    H, W = frame.shape[:2]
+def put_right(cv2, img, text, x_right, y, max_w, scale=0.8, color=(255, 255, 255), thick=2):
+    while scale > 0.35 and cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, scale, thick)[0][0] > max_w:
+        scale -= 0.05
+    w = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, scale, thick)[0][0]
+    cv2.putText(img, text, (x_right - w, y), cv2.FONT_HERSHEY_SIMPLEX, scale, color, thick, cv2.LINE_AA)
+
+
+def draw(cv2, frame, dets, dec, brain, fps, lat_ms, cmd, tag="", W=1280, H=720):
+    """Builds the whole screen on a FIXED W x H canvas. The camera image is letterboxed into the middle, so the
+    window never changes size and the text is always the same readable size, whatever the image size is."""
+    import numpy as np
+    k = H / 720.0
+    cv = np.full((H, W, 3), (28, 26, 24), np.uint8)
+    bh, sh, ph = int(H * 0.115), int(H * 0.05), int(H * 0.19)
+    top, bot = bh + sh, H - ph
+
+    # ---- camera image, letterboxed
+    fh, fw = frame.shape[:2]
+    s = min(W / fw, (bot - top) / fh)
+    nw, nh = max(1, int(fw * s)), max(1, int(fh * s))
+    ox, oy = (W - nw) // 2, top + ((bot - top) - nh) // 2
+    cv[top:bot] = (14, 14, 14)
+    cv[oy:oy + nh, ox:ox + nw] = cv2.resize(frame, (nw, nh), interpolation=cv2.INTER_AREA if s < 1 else cv2.INTER_LINEAR)
+    font, fs = cv2.FONT_HERSHEY_SIMPLEX, 0.7 * k
     for d in dets:
-        x1, y1, x2, y2 = map(int, d.box)
+        x1, y1, x2, y2 = d.box
+        x1, x2, y1, y2 = int(ox + x1 * s), int(ox + x2 * s), int(oy + y1 * s), int(oy + y2 * s)
         col = BOX.get(d.name, (255, 255, 255))
-        cv2.rectangle(frame, (x1, y1), (x2, y2), col, 2)
-        put_fit(cv2, frame, f"{d.name} {d.conf:.2f} h={d.hfrac:.2f}", x1, max(14, y1 - 6), max(60, x2 - x1 + 120), 0.55, col, 2)
-    bar = int(max(44, H * 0.09))
-    cv2.rectangle(frame, (0, 0), (W, bar), COLORS.get(cmd, (90, 90, 90)), -1)
-    put_fit(cv2, frame, dec.banner, 10, int(bar * 0.62), W - 20, 0.9)
+        cv2.rectangle(cv, (x1, y1), (x2, y2), col, max(2, int(3 * k)))
+        label = f"{d.name} {d.conf:.2f}  h={d.hfrac:.2f}"
+        tw, th = cv2.getTextSize(label, font, fs, 2)[0]
+        ly = min(max(y1, top + th + 10), bot - 4)
+        cv2.rectangle(cv, (x1, ly - th - 10), (x1 + tw + 10, ly), col, -1)
+        cv2.putText(cv, label, (x1 + 5, ly - 6), font, fs, (255, 255, 255), 2, cv2.LINE_AA)
+
+    # ---- top: banner + sub line
+    cv2.rectangle(cv, (0, 0), (W, bh), COLORS.get(cmd, (90, 90, 90)), -1)
+    put_fit(cv2, cv, dec.banner, int(24 * k), int(bh * 0.68), W - int(48 * k), 1.6 * k, thick=max(2, int(3 * k)))
     if dec.sub:
-        cv2.rectangle(frame, (0, bar), (W, bar + 30), (30, 30, 30), -1)
-        put_fit(cv2, frame, dec.sub, 10, bar + 21, W - 20, 0.65)
-    ph = 30
-    cv2.rectangle(frame, (0, H - ph), (W, H), (30, 30, 30), -1)
-    mk = lambda c: "[x]" if c in brain.delivered else "[ ]"
-    line = f"Men's {mk('mens_restroom')}  Women's {mk('womens_restroom')} | {dec.state} | CMD {cmd} | {fps:.0f} FPS {lat_ms:.0f} ms" + (f" | {tag}" if tag else "")
-    put_fit(cv2, frame, line, 8, H - 9, W - 16, 0.6)
-    return frame
+        put_fit(cv2, cv, dec.sub, int(24 * k), bh + int(sh * 0.72), W - int(48 * k), 0.9 * k, (230, 230, 230), 2)
+
+    # ---- bottom: delivery chips, status, hints
+    m = int(16 * k)
+    cw, ch, cy = (W - 4 * m) // 3, int(ph * 0.34), bot + int(ph * 0.07)
+    chips = [("Men's Restroom", "mens_restroom"), ("Women's Restroom", "womens_restroom"), ("Exit", "exit")]
+    for i, (label, key) in enumerate(chips):
+        x = m + i * (cw + m)
+        if key == "exit":
+            done = brain.state == "FINISHED"
+            txt = f"{label}: " + ("DONE" if done else "waiting")
+        else:
+            done = key in brain.delivered
+            txt = f"{label}: " + (f"DELIVERED (#{brain.delivered.index(key) + 1})" if done else "waiting")
+        cv2.rectangle(cv, (x, cy), (x + cw, cy + ch), (70, 160, 60) if done else (72, 70, 68), -1)
+        put_fit(cv2, cv, txt, x + int(14 * k), cy + int(ch * 0.68), cw - int(28 * k), 0.85 * k, (255, 255, 255) if done else (200, 200, 200))
+    y2 = cy + ch + int(ph * 0.25)
+    put_fit(cv2, cv, f"STATE: {dec.state}     CMD: {cmd}", m, y2, int(W * 0.62), 0.9 * k)
+    put_right(cv2, cv, f"{fps:.0f} FPS | {lat_ms:.0f} ms", W - m, y2, int(W * 0.3), 0.9 * k, (200, 255, 200))
+    y3 = H - int(ph * 0.08)
+    if tag:
+        put_fit(cv2, cv, tag, m, y3, int(W * 0.42), 0.6 * k, (190, 190, 190), 1)
+    put_right(cv2, cv, "SPACE start | E emergency stop | S screenshot | F fullscreen | Q quit", W - m, y3,
+              int(W * 0.55), 0.6 * k, (190, 190, 190), 1)
+    return cv
 
 
 # =============================================================================== PHONE CAMERA APPS
@@ -390,7 +435,33 @@ def run(a, detector=None):
     log.writerow(["time", "state", "cmd", "banner", "event", "detections"])
     last_key, last_seq, fps, t_prev = None, -1, 0.0, time.monotonic()
     win = "BuzzBee"
-    print("BuzzBee ready. SPACE = start, E = emergency stop, S = screenshot, Q/ESC = quit.")
+    UI_W = a.ui_width
+    UI_H = int(round(UI_W * 9 / 16))
+    full = [False]
+    if not a.headless:
+        cv2.namedWindow(win, cv2.WINDOW_NORMAL | cv2.WINDOW_KEEPRATIO)
+        cv2.resizeWindow(win, UI_W, UI_H)
+
+    def handle(k, out=None):
+        """Keys. Returns True to quit. Works even while waiting for camera frames."""
+        if k == 32:
+            brain.start()
+        elif k in (ord("e"), ord("E")):
+            brain.estop()
+            cmdr.send("STOP")
+        elif k in (ord("f"), ord("F")):
+            full[0] = not full[0]
+            cv2.setWindowProperty(win, cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_FULLSCREEN if full[0] else cv2.WINDOW_NORMAL)
+            if not full[0]:
+                cv2.resizeWindow(win, UI_W, UI_H)
+        elif k in (ord("s"), ord("S")) and out is not None:
+            shotdir.mkdir(parents=True, exist_ok=True)
+            fn = shotdir / f"buzzbee_{datetime.now():%Y%m%d_%H%M%S_%f}"[:-3]
+            cv2.imwrite(str(fn) + ".png", out)
+            print("saved", fn.name + ".png")
+        return k in (ord("q"), 27)
+
+    print("BuzzBee ready. SPACE = start, E = emergency stop, S = screenshot, F = fullscreen, Q/ESC = quit.")
     try:
         while True:
             if grab:
@@ -402,8 +473,7 @@ def run(a, detector=None):
                             break
                     time.sleep(0.003)
                     if not a.headless:
-                        k = cv2.waitKey(1) & 0xFF
-                        if k in (ord("q"), 27):
+                        if handle(cv2.waitKey(1) & 0xFF):
                             break
                     continue
                 last_seq, frame = seq, frame.copy()
@@ -437,21 +507,11 @@ def run(a, detector=None):
                 print(f"[{dec.state}] {dec.banner}" + (f"  ({dec.sub})" if dec.sub else ""))
             if a.headless:
                 continue
-            out = draw(cv2, frame, dets, dec, brain, fps, lat, dec.cmd, cap.tag() if folder else "")
+            out = draw(cv2, frame, dets, dec, brain, fps, lat, dec.cmd, cap.tag() if folder else "", UI_W, UI_H)
             cv2.imshow(win, out)
             k = cv2.waitKey(1) & 0xFF
-            if k in (ord("q"), 27) or cv2.getWindowProperty(win, cv2.WND_PROP_VISIBLE) < 1:
+            if handle(k, out) or cv2.getWindowProperty(win, cv2.WND_PROP_VISIBLE) < 1:
                 break
-            if k == 32:
-                brain.start()
-            elif k in (ord("e"), ord("E")):
-                brain.estop()
-                cmdr.send("STOP")
-            elif k in (ord("s"), ord("S")):
-                shotdir.mkdir(parents=True, exist_ok=True)
-                fn = shotdir / f"buzzbee_{datetime.now():%Y%m%d_%H%M%S_%f}"[:-3]
-                cv2.imwrite(str(fn) + ".png", out)
-                print("saved", fn.name + ".png")
     finally:
         cmdr.send("STOP")
         if grab:
@@ -540,6 +600,7 @@ def main():
     ap.add_argument("--turn-clear", type=int, default=Config.turn_clear)
     ap.add_argument("--turn-timeout", type=float, default=Config.turn_timeout)
     ap.add_argument("--frame-timeout", type=float, default=1.0)
+    ap.add_argument("--ui-width", type=int, default=1280, help="window width in pixels (height is 9/16 of it); use 1000 on a small screen")
     ap.add_argument("--hold", type=int, default=15, help="folder source: frames each image is shown")
     ap.add_argument("--shuffle", action="store_true", help="folder source: random order instead of sorted")
     ap.add_argument("--fps", type=float, default=None, help="limit the loop speed (folder source default: 5)")
