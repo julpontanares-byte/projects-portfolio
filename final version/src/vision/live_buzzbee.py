@@ -1,0 +1,498 @@
+"""
+live_buzzbee.py - BuzzBee delivery robot: SEE (camera + YOLO) -> DECIDE (state machine) -> ACT (command).
+
+  python src/vision/live_buzzbee.py --source 0                         # laptop webcam
+  python src/vision/live_buzzbee.py --app ipwebcam --phone-ip 192.168.1.5     # IP Webcam app (port 8080)
+  python src/vision/live_buzzbee.py --app droidcam --phone-ip 192.168.1.5     # DroidCam app (port 4747)
+  python src/vision/live_buzzbee.py --source http://192.168.1.5:8080/video   # or give any stream URL yourself
+  python src/vision/live_buzzbee.py --selftest                         # checks the decision logic, no camera needed
+
+Keys:  SPACE = Start / Start again     E = EMERGENCY STOP     S = screenshot     Q or ESC = quit
+
+THE RULES (what the robot does)
+  men's / women's restroom = the two target destinations. BOTH must be reached, in whatever order the camera sees them.
+    reached first  -> STOP, beep, "First BuzzBee Delivery Done!", then drive on
+    reached second -> STOP, beep, "All BuzzBee Delivery Done!", then drive on to the exit
+    a target seen again after its delivery -> "BuzzBee's Done There" (keeps driving, no second delivery)
+  exit = end destination. Only counts after BOTH deliveries. Then STOP, "BuzzBee's Done for the Day!".
+       Signs seen afterwards are still shown, with "Press Start to use BuzzBee Delivery Again".
+       Exit seen too early -> ignored ("Exit seen - N delivery left").
+  slippery_floor = "BuzzBee is Slowing Down" (SLOW) while it is visible (or only when near: --slow-h).
+  no_entry = STOP (pause), "BuzzBee Can't Go Here", then TURN until the sign is out of view, then search again.
+
+COMMANDS sent to the robot (printed now; the ESP32 link plugs into Commander later): GO, SLOW, STOP, TURN, BEEP.
+SAFETY: starts in READY (does not move until SPACE). E = emergency stop. No camera frames for 1 s -> STOP.
+        Turning ends by what the camera sees, never by a timer. A turn that finds nothing for 20 s -> STOP ("lost").
+        Waiting times (pause, dwell) are pauses with the motors stopped, not timed driving.
+DISTANCE: "reached" = the sign's box height is >= --reach-h of the frame height (bigger = closer). These
+        defaults are GUESSES: calibrate them on the real robot with the phone mounted.
+"""
+import argparse
+import csv
+import sys
+import threading
+import time
+from collections import defaultdict
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+
+TARGETS = {"mens_restroom": "Men's Restroom", "womens_restroom": "Women's Restroom"}
+CLASSES = ["exit", "mens_restroom", "womens_restroom", "no_entry", "slippery_floor"]
+
+
+# =============================================================================== DECIDE
+@dataclass
+class Config:
+    n_confirm: int = 3        # frames in a row a sign must be seen before it counts
+    n_reach: int = 4          # frames in a row it must be close enough to count as "reached"
+    reach_h: float = 0.30     # box height / frame height for target + exit "reached"
+    noentry_h: float = 0.25   # no_entry reacts when its box is at least this tall
+    slow_h: float = 0.0       # slippery_floor slows when box at least this tall (0 = whenever visible)
+    pause: float = 1.5        # seconds stopped when a no_entry sign is hit, before turning
+    dwell: float = 3.0        # seconds stopped (with beep) after a delivery
+    turn_clear: int = 20      # frames with no_entry out of view -> stop turning
+    turn_wanted: int = 5      # ...or this many if a wanted sign is already in view
+    turn_timeout: float = 20.0  # turning this long without success -> STOP (lost)
+
+
+@dataclass
+class Det:
+    name: str
+    conf: float
+    box: tuple      # x1, y1, x2, y2 in pixels
+    hfrac: float    # box height / frame height
+
+
+@dataclass
+class Decision:
+    cmd: str
+    state: str
+    banner: str
+    sub: str = ""
+    events: list = field(default_factory=list)
+
+
+class Track:
+    """Counts consecutive frames; forgives a single missed frame (flicker)."""
+
+    def __init__(self):
+        self.n = 0
+        self.miss = 0
+
+    def update(self, present):
+        if present:
+            self.n += 1
+            self.miss = 0
+        else:
+            self.miss += 1
+            if self.miss >= 2:
+                self.n = 0
+        return self.n
+
+
+class Brain:
+    def __init__(self, cfg=None, autostart=False):
+        self.cfg = cfg or Config()
+        self.seen = defaultdict(Track)
+        self.near = defaultdict(Track)
+        self.ne_absent = 0
+        self.until = 0.0
+        self.turn_start = 0.0
+        self.dwell_msg = ""
+        self.reset()
+        self.state = "RUNNING" if autostart else "READY"
+
+    def reset(self):
+        self.delivered = []          # order in which targets were reached
+        self.state = "RUNNING"
+        self.seen.clear()            # signs must be re-confirmed from fresh frames after (re)start
+        self.near.clear()
+        self.ne_absent = 0
+
+    # ---- operator buttons
+    def start(self):
+        if self.state in ("READY", "FINISHED", "LOST", "ESTOP"):
+            self.reset()
+
+    def estop(self):
+        self.state = "ESTOP"
+
+    # ---- helpers
+    def _thr(self, c):
+        return {"no_entry": self.cfg.noentry_h, "slippery_floor": self.cfg.slow_h}.get(c, self.cfg.reach_h)
+
+    def _pending(self):
+        return [c for c in TARGETS if c not in self.delivered]
+
+    def update(self, dets, t):
+        cfg = self.cfg
+        best = {}
+        for d in dets:
+            best[d.name] = max(best.get(d.name, 0.0), d.hfrac)
+        for c in CLASSES:
+            p = c in best
+            self.seen[c].update(p)
+            self.near[c].update(p and best[c] >= self._thr(c))
+        self.ne_absent = 0 if "no_entry" in best else self.ne_absent + 1
+        conf = lambda c: self.seen[c].n >= cfg.n_confirm
+        reached = lambda c: self.near[c].n >= cfg.n_reach
+        any_sign = any(conf(c) for c in CLASSES)
+        s, ev = self.state, []
+
+        if s == "READY":
+            return Decision("STOP", s, "Press SPACE to start BuzzBee Delivery")
+        if s == "ESTOP":
+            return Decision("STOP", s, "EMERGENCY STOP", "Press SPACE to start again")
+        if s == "LOST":
+            return Decision("STOP", s, "BuzzBee is lost - stopped", "Press SPACE to start again")
+        if s == "FINISHED":
+            return Decision("STOP", s, "BuzzBee's Done for the Day!",
+                            "Press Start to use BuzzBee Delivery Again" if any_sign else "")
+        if s == "DWELL":
+            if t < self.until:
+                return Decision("STOP", s, self.dwell_msg)
+            self.state = s = "RUNNING"
+        if s == "NOENTRY_PAUSE":
+            if t < self.until:
+                return Decision("STOP", s, "BuzzBee Can't Go Here")
+            self.state = s = "TURNING"
+            self.turn_start = t
+        if s == "TURNING":
+            wanted = (self._pending() and any(conf(c) for c in self._pending())) or \
+                     (not self._pending() and conf("exit"))
+            if self.ne_absent >= cfg.turn_clear or (self.ne_absent >= cfg.turn_wanted and wanted):
+                self.state = s = "RUNNING"
+            elif t - self.turn_start > cfg.turn_timeout:
+                self.state = "LOST"
+                return Decision("STOP", "LOST", "BuzzBee is lost - stopped", "Press SPACE to start again")
+            else:
+                return Decision("TURN", s, "BuzzBee Can't Go Here", "Turning to look for the destination")
+
+        # ---- RUNNING, highest priority first
+        if self.near["no_entry"].n >= cfg.n_confirm:
+            self.state, self.until = "NOENTRY_PAUSE", t + cfg.pause
+            return Decision("STOP", "NOENTRY_PAUSE", "BuzzBee Can't Go Here")
+        for c in sorted(self._pending(), key=lambda c: -best.get(c, 0)):
+            if reached(c):
+                self.delivered.append(c)
+                first = len(self.delivered) == 1
+                self.dwell_msg = "First BuzzBee Delivery Done!" if first else "All BuzzBee Delivery Done!"
+                self.state, self.until = "DWELL", t + cfg.dwell
+                return Decision("STOP", "DWELL", self.dwell_msg, TARGETS[c], ["BEEP"])
+        if reached("exit"):
+            if not self._pending():
+                self.state = "FINISHED"
+                return Decision("STOP", "FINISHED", "BuzzBee's Done for the Day!")
+            left = len(self._pending())
+            return Decision("GO", "RUNNING", f"Exit seen - {left} deliver{'y' if left == 1 else 'ies'} left")
+        if self.near["slippery_floor"].n >= cfg.n_confirm:
+            return Decision("SLOW", "RUNNING", "BuzzBee is Slowing Down")
+        pend_seen = [c for c in self._pending() if conf(c)]
+        done_seen = [c for c in self.delivered if conf(c)]
+        if pend_seen:
+            return Decision("GO", "RUNNING", f"Heading to {TARGETS[pend_seen[0]]}")
+        if done_seen:
+            return Decision("GO", "RUNNING", "BuzzBee's Done There")
+        if not self._pending():
+            return Decision("GO", "RUNNING", "Heading to the Exit")
+        return Decision("GO", "RUNNING", "BuzzBee is searching")
+
+
+# =============================================================================== ACT
+class Commander:
+    """Sends commands to the robot. Now: prints them. Later: write to the ESP32 (Wi-Fi/serial) here."""
+
+    def __init__(self):
+        self.last = None
+
+    def send(self, cmd):
+        if cmd != self.last:
+            print(f"[CMD] {cmd}")
+            self.last = cmd
+
+    def one_shot(self, cmd):
+        print(f"[CMD] {cmd}")
+
+
+# =============================================================================== SEE
+class YoloDetector:
+    def __init__(self, path, conf, imgsz, device):
+        from ultralytics import YOLO
+        self.model, self.conf, self.imgsz, self.device = YOLO(path), conf, imgsz, device
+
+    def __call__(self, frame):
+        h = frame.shape[0]
+        r = self.model.predict(frame, conf=self.conf, imgsz=self.imgsz, device=self.device, verbose=False)[0]
+        names = r.names
+        out = []
+        for b, c, k in zip(r.boxes.xyxy.tolist(), r.boxes.conf.tolist(), r.boxes.cls.tolist()):
+            out.append(Det(names[int(k)], float(c), tuple(b), (b[3] - b[1]) / h))
+        return out
+
+
+class LatestFrame:
+    """Reads the camera in a thread and keeps ONLY the newest frame, so a slow loop never lags behind the stream."""
+
+    def __init__(self, cap):
+        self.cap, self.frame, self.ts, self.seq, self.alive = cap, None, 0.0, 0, True
+        self.lock = threading.Lock()
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def _run(self):
+        while self.alive:
+            ok, f = self.cap.read()
+            if not ok:
+                time.sleep(0.05)
+                continue
+            with self.lock:
+                self.frame, self.ts, self.seq = f, time.monotonic(), self.seq + 1
+
+    def get(self):
+        with self.lock:
+            return self.frame, self.ts, self.seq
+
+    def stop(self):
+        self.alive = False
+
+
+# =============================================================================== DISPLAY
+COLORS = {"GO": (70, 160, 60), "SLOW": (0, 165, 255), "STOP": (50, 50, 220), "TURN": (180, 80, 160)}
+BOX = {"exit": (80, 200, 80), "mens_restroom": (230, 160, 40), "womens_restroom": (200, 90, 230),
+       "no_entry": (60, 60, 230), "slippery_floor": (0, 215, 255)}
+
+
+def put_fit(cv2, img, text, x, y, max_w, scale=0.8, color=(255, 255, 255), thick=2):
+    while scale > 0.35 and cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, scale, thick)[0][0] > max_w:
+        scale -= 0.05
+    cv2.putText(img, text, (x, y), cv2.FONT_HERSHEY_SIMPLEX, scale, color, thick, cv2.LINE_AA)
+
+
+def draw(cv2, frame, dets, dec, brain, fps, lat_ms, cmd):
+    H, W = frame.shape[:2]
+    for d in dets:
+        x1, y1, x2, y2 = map(int, d.box)
+        col = BOX.get(d.name, (255, 255, 255))
+        cv2.rectangle(frame, (x1, y1), (x2, y2), col, 2)
+        put_fit(cv2, frame, f"{d.name} {d.conf:.2f} h={d.hfrac:.2f}", x1, max(14, y1 - 6), max(60, x2 - x1 + 120), 0.55, col, 2)
+    bar = int(max(44, H * 0.09))
+    cv2.rectangle(frame, (0, 0), (W, bar), COLORS.get(cmd, (90, 90, 90)), -1)
+    put_fit(cv2, frame, dec.banner, 10, int(bar * 0.62), W - 20, 0.9)
+    if dec.sub:
+        cv2.rectangle(frame, (0, bar), (W, bar + 30), (30, 30, 30), -1)
+        put_fit(cv2, frame, dec.sub, 10, bar + 21, W - 20, 0.65)
+    ph = 30
+    cv2.rectangle(frame, (0, H - ph), (W, H), (30, 30, 30), -1)
+    mk = lambda c: "[x]" if c in brain.delivered else "[ ]"
+    line = f"Men's {mk('mens_restroom')}  Women's {mk('womens_restroom')} | {dec.state} | CMD {cmd} | {fps:.0f} FPS {lat_ms:.0f} ms"
+    put_fit(cv2, frame, line, 8, H - 9, W - 16, 0.6)
+    return frame
+
+
+# =============================================================================== PHONE CAMERA APPS
+PHONE_APPS = {                       # app -> (default port, video path)
+    "ipwebcam": (8080, "/video"),    # IP Webcam (Android). If /video fails try --path /videofeed
+    "droidcam": (4747, "/video"),    # DroidCam (Wi-Fi mode)
+}
+
+
+def resolve_source(source, app, phone_ip, port, path):
+    """--phone-ip 192.168.1.5 (+ --app) -> http://192.168.1.5:8080/video. Otherwise --source is used as it is."""
+    if not phone_ip:
+        return source
+    dport, dpath = PHONE_APPS[app]
+    host = phone_ip.replace("http://", "").strip("/")
+    if ":" not in host.split("@")[-1]:          # no port typed -> add the app's default (user:pass@ is allowed)
+        host = f"{host}:{port or dport}"
+    return f"http://{host}{path or dpath}"
+
+
+# =============================================================================== MAIN LOOP
+def run(a, detector=None):
+    import cv2
+    cfg = Config(a.n_confirm, a.n_reach, a.reach_h, a.noentry_h, a.slow_h, a.pause, a.dwell,
+                 a.turn_clear, 5, a.turn_timeout)
+    brain, cmdr = Brain(cfg, autostart=a.autostart), Commander()
+    if detector is None:
+        detector = YoloDetector(a.model, a.conf, a.imgsz, a.device)
+    src = int(a.source) if str(a.source).isdigit() else a.source
+    cap = cv2.VideoCapture(src)
+    if not cap.isOpened():
+        sys.exit(f"Cannot open video source {a.source}\n"
+                "Phone stream: check the app is started ('Start server'), phone and laptop are on the SAME Wi-Fi,\n"
+                "and open the URL in a browser first. IP Webcam alternative: --path /videofeed")
+    cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+    is_stream = isinstance(src, int) or str(src).lower().startswith(("http", "rtsp"))
+    threaded = is_stream if a.threaded is None else a.threaded
+    grab = LatestFrame(cap) if threaded else None
+
+    logdir = Path(a.log_dir)
+    logdir.mkdir(parents=True, exist_ok=True)
+    shotdir = Path(a.shot_dir)
+    logf = open(logdir / f"run_{datetime.now():%Y%m%d_%H%M%S}.csv", "w", newline="", encoding="utf-8")
+    log = csv.writer(logf)
+    log.writerow(["time", "state", "cmd", "banner", "event", "detections"])
+    last_key, last_seq, fps, t_prev = None, -1, 0.0, time.monotonic()
+    win = "BuzzBee"
+    print("BuzzBee ready. SPACE = start, E = emergency stop, S = screenshot, Q/ESC = quit.")
+    try:
+        while True:
+            if grab:
+                frame, ts, seq = grab.get()
+                if frame is None or seq == last_seq:
+                    if frame is not None and time.monotonic() - ts > a.frame_timeout:
+                        cmdr.send("STOP")           # camera lost: never keep driving blind
+                        if a.headless:
+                            break
+                    time.sleep(0.003)
+                    if not a.headless:
+                        k = cv2.waitKey(1) & 0xFF
+                        if k in (ord("q"), 27):
+                            break
+                    continue
+                last_seq, frame = seq, frame.copy()
+            else:
+                ok, frame = cap.read()
+                if not ok:
+                    break
+                ts = time.monotonic()
+            dets = detector(frame)
+            now = time.monotonic()
+            dec = brain.update(dets, now)
+            cmdr.send(dec.cmd)
+            for e in dec.events:
+                cmdr.one_shot(e)
+            lat = (time.monotonic() - ts) * 1000
+            fps = 0.9 * fps + 0.1 / max(now - t_prev, 1e-6) if fps else 1 / max(now - t_prev, 1e-6)
+            t_prev = now
+            key = (dec.state, dec.cmd, dec.banner)
+            if key != last_key or dec.events:
+                log.writerow([datetime.now().isoformat(timespec="milliseconds"), dec.state, dec.cmd, dec.banner,
+                              "|".join(dec.events), ";".join(f"{d.name}:{d.conf:.2f}:{d.hfrac:.2f}" for d in dets)])
+                logf.flush()
+                last_key = key
+                print(f"[{dec.state}] {dec.banner}" + (f"  ({dec.sub})" if dec.sub else ""))
+            if a.headless:
+                continue
+            out = draw(cv2, frame, dets, dec, brain, fps, lat, dec.cmd)
+            cv2.imshow(win, out)
+            k = cv2.waitKey(1) & 0xFF
+            if k in (ord("q"), 27) or cv2.getWindowProperty(win, cv2.WND_PROP_VISIBLE) < 1:
+                break
+            if k == 32:
+                brain.start()
+            elif k in (ord("e"), ord("E")):
+                brain.estop()
+                cmdr.send("STOP")
+            elif k in (ord("s"), ord("S")):
+                shotdir.mkdir(parents=True, exist_ok=True)
+                fn = shotdir / f"buzzbee_{datetime.now():%Y%m%d_%H%M%S_%f}"[:-3]
+                cv2.imwrite(str(fn) + ".png", out)
+                print("saved", fn.name + ".png")
+    finally:
+        cmdr.send("STOP")
+        if grab:
+            grab.stop()
+        cap.release()
+        logf.close()
+        cv2.destroyAllWindows()
+
+
+# =============================================================================== SELF TEST
+def selftest():
+    cfg = Config()
+    b = Brain(cfg)
+    t = [0.0]
+
+    def D(name, h=0.4):
+        return Det(name, 0.9, (0, 0, 10, 10), h)
+
+    def feed(names, secs=0.5, h=0.4, hs=None):
+        r = None
+        for _ in range(max(1, int(secs * 10))):
+            t[0] += 0.1
+            r = b.update([D(n, (hs or {}).get(n, h)) for n in names], t[0])
+        return r
+
+    def check(r, cmd, text, label):
+        ok = r.cmd == cmd and text in (r.banner + " " + r.sub)
+        print(("PASS " if ok else "FAIL ") + f"{label:58s} -> {r.cmd:5s} {r.banner} {r.sub}")
+        assert ok, label
+
+    check(feed([]), "STOP", "Press SPACE", "starts READY and does not move")
+    b.start()
+    check(feed([]), "GO", "searching", "after Start: drives, searching")
+    check(feed(["slippery_floor"]), "SLOW", "Slowing Down", "slippery floor visible -> slow")
+    check(feed([], 0.5), "GO", "searching", "slippery gone -> normal speed")
+    r = feed(["no_entry"], 0.5)
+    check(r, "STOP", "Can't Go Here", "no entry -> pause")
+    check(feed([], 1.7), "TURN", "Can't Go Here", "after pause -> turn")
+    check(feed(["no_entry"], 0.5), "TURN", "Can't Go Here", "still sees no_entry -> keeps turning")
+    check(feed([], 2.2), "GO", "searching", "no_entry out of view -> search again")
+    check(feed(["womens_restroom"], 0.5, h=0.1), "GO", "Heading to Women's", "target far away -> just approach")
+    r = feed(["womens_restroom"], 0.5, h=0.4)
+    check(r, "STOP", "First BuzzBee Delivery Done!", "first target reached (women's first)")
+    assert b.delivered == ["womens_restroom"]
+    check(feed(["womens_restroom"], 1.0), "STOP", "First BuzzBee Delivery Done!", "stays stopped during dwell")
+    check(feed(["womens_restroom"], 3.0), "GO", "Done There", "sees women's again -> BuzzBee's Done There")
+    check(feed(["exit"], 0.6), "GO", "Exit seen - 1 delivery left", "exit too early is ignored")
+    r = feed(["mens_restroom"], 0.6)
+    check(r, "STOP", "All BuzzBee Delivery Done!", "second target reached -> All done")
+    check(feed([], 3.2), "GO", "Heading to the Exit", "then heads to exit")
+    check(feed(["exit"], 0.6), "STOP", "Done for the Day!", "exit reached -> done for the day")
+    check(feed([], 0.5), "STOP", "Done for the Day!", "stays stopped")
+    r = feed(["mens_restroom"], 0.5)
+    check(r, "STOP", "Press Start to use BuzzBee Delivery Again", "signs seen after finish -> Press Start hint")
+    b.start()
+    check(feed([]), "GO", "searching", "Start again -> new delivery, memory reset")
+    assert b.delivered == []
+    r = feed(["mens_restroom"], 0.5)
+    check(r, "STOP", "First BuzzBee Delivery Done!", "new run: first delivery again")
+    b.estop()
+    check(feed([]), "STOP", "EMERGENCY STOP", "emergency stop")
+    b.start(); feed([], 0.3)
+    feed(["no_entry"], 0.5); feed([], 1.7)
+    check(feed(["no_entry"], 21.0), "STOP", "lost", "turn cannot clear the sign for 20 s -> STOP (lost)")
+    print("\nALL DECISION-LOGIC CHECKS PASSED")
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--source", default="0", help="webcam number or stream URL (DroidCam: http://IP:4747/video)")
+    ap.add_argument("--app", choices=list(PHONE_APPS), default="ipwebcam", help="phone camera app (used with --phone-ip)")
+    ap.add_argument("--phone-ip", default=None, help="phone IP shown in the app, e.g. 192.168.1.5")
+    ap.add_argument("--port", type=int, default=None, help="override the app's default port")
+    ap.add_argument("--path", default=None, help="override the video path, e.g. /videofeed")
+    ap.add_argument("--model", default="models/best.pt")
+    ap.add_argument("--conf", type=float, default=0.5)
+    ap.add_argument("--imgsz", type=int, default=640)
+    ap.add_argument("--device", default=None, help="e.g. 0 for GPU, cpu")
+    ap.add_argument("--reach-h", type=float, default=Config.reach_h)
+    ap.add_argument("--noentry-h", type=float, default=Config.noentry_h)
+    ap.add_argument("--slow-h", type=float, default=Config.slow_h)
+    ap.add_argument("--n-confirm", type=int, default=Config.n_confirm)
+    ap.add_argument("--n-reach", type=int, default=Config.n_reach)
+    ap.add_argument("--pause", type=float, default=Config.pause)
+    ap.add_argument("--dwell", type=float, default=Config.dwell)
+    ap.add_argument("--turn-clear", type=int, default=Config.turn_clear)
+    ap.add_argument("--turn-timeout", type=float, default=Config.turn_timeout)
+    ap.add_argument("--frame-timeout", type=float, default=1.0)
+    ap.add_argument("--autostart", action="store_true", help="skip the READY state (for tests only)")
+    ap.add_argument("--headless", action="store_true", help="no window (tests)")
+    ap.add_argument("--threaded", dest="threaded", action="store_true", default=None)
+    ap.add_argument("--no-threaded", dest="threaded", action="store_false")
+    ap.add_argument("--log-dir", default="results/test_2")
+    ap.add_argument("--shot-dir", default="demonstration/screenshots")
+    ap.add_argument("--selftest", action="store_true")
+    a = ap.parse_args()
+    if a.selftest:
+        selftest()
+        return
+    a.source = resolve_source(a.source, a.app, a.phone_ip, a.port, a.path)
+    if a.phone_ip:
+        print("Camera URL:", a.source)
+    run(a)
+
+
+if __name__ == "__main__":
+    main()
