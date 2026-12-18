@@ -129,7 +129,9 @@ YOLOv8n, weights in [`models/best.pt`](models/best.pt). Details and loading inst
 | Test | 0.962 | 0.758 | 0.944 | 0.932 | 0.938 |
 | Unseen (robot camera) | TODO | TODO | TODO | TODO | TODO |
 
-YOLOv8s was also trained as a comparison (test mAP50 0.950, about 1.5x slower per image on the same GPU), so YOLOv8n was kept.
+YOLOv8s was also trained on the same data with the same settings as a model-size comparison. It was not more accurate on the
+test split (mAP50 0.950 against 0.962) and needs about twice the inference time, so YOLOv8n was kept.
+Full comparison: [`models/README.md`](models/README.md#model-size-comparison-yolov8n-vs-yolov8s).
 
 ## System architecture / workflow
 
