@@ -1,29 +1,48 @@
 /*
-  BuzzBee ESP32 - receives GO / SLOW / STOP / TURN / BEEP over Wi-Fi (UDP)
-  from live_buzzbee_esp.py and drives the L298N.
+  BuzzBee ESP32 - receives GO / SLOW / STOP / TURN / TURNL / BEEP / LED:R / LED:OFF over Wi-Fi (UDP)
+  from live_buzzbee_esp.py and drives the L298N. No sensors: all decisions
+  (signs AND wall/obstacle avoidance) come from the laptop's computer vision.
 
   Wiring (wire color -> L298N pin -> ESP32 GPIO):
     Brown  ENA -> 27      Red    IN1 -> 14
     Orange IN2 -> 32      Yellow IN3 -> 33
     Green  IN4 -> 25      Blue   ENB -> 26
-  Optional active buzzer: + to GPIO13, - to GND.
+  Buzzer (active): + to GPIO21, - to GND.
+  Red LED: GPIO22 -> 220-330 ohm resistor -> LED long leg (+), short leg -> GND.
+    Red LED + buzzer = destination reached.
   Battery GND, L298N GND and ESP32 GND must all be connected together.
 */
 #include <WiFi.h>
 #include <WiFiUdp.h>
 
-const char* WIFI_SSID = "YOUR_WIFI";
-const char* WIFI_PASS = "YOUR_PASSWORD";
+const char* WIFI_SSID = "WIFI_SSID";
+const char* WIFI_PASS = "WIFI_PASSWORD";
 const int   UDP_PORT  = 4210;
+
+// Static IP configuration (change to match your network)
+IPAddress local_IP(192, 168, 137, 200);
+IPAddress gateway(192, 168, 137, 1);
+IPAddress subnet(255, 255, 255, 0);
+IPAddress primaryDNS(8, 8, 8, 8);
+IPAddress secondaryDNS(8, 8, 4, 4);
 
 const int ENA = 27, IN1 = 14, IN2 = 32;
 const int IN3 = 33, IN4 = 25, ENB = 26;
-const int BUZZER = 13;
+const int BUZZER = 21;
+const int LED_R = 22;
+
+const int BUZZER_ON  = LOW;
+const int BUZZER_OFF = HIGH;
 
 // ---- Tune these on the real floor (0-255) ----
 int SPEED_GO   = 190;   // normal driving
-int SPEED_SLOW = 140;   // wet-floor slow down (too low and the 4 wheels may stall)
+// int SPEED_SLOW = 140;   // wet-floor slow down (too low and the 4 wheels may stall)
+int SPEED_SLOW = 120;   // wet-floor slow down (too low and the 4 wheels may stall)
 int SPEED_TURN = 170;   // spin in place (needs enough power to scrub all 4 wheels)
+
+// If the car drives the wrong way, flip these (true = reverse that side's direction).
+const bool INVERT_LEFT  = true;
+const bool INVERT_RIGHT = true;
 
 const unsigned long FAILSAFE_MS = 500;   // no packet for this long -> stop
 const int PWM_FREQ = 1000, PWM_BITS = 8;
@@ -31,6 +50,8 @@ const int PWM_FREQ = 1000, PWM_BITS = 8;
 WiFiUDP udp;
 unsigned long lastDriveCmd = 0;
 unsigned long beepUntil = 0;
+char ledState = 'O';                     // R (on) or O (off), set by the laptop
+unsigned long lastLedCmd = 0;
 
 void pwmSetup(int pin) {
 #if ESP_ARDUINO_VERSION_MAJOR >= 3
@@ -49,12 +70,6 @@ void pwmWrite(int pin, int duty) {
 #endif
 }
 
-// If the car drives the wrong way, flip these (true = reverse that side's direction).
-// Car goes BACKWARD on GO  -> set both to true.
-// Only one side is wrong (car curves/spins on GO) -> flip just that side.
-const bool INVERT_LEFT  = true;
-const bool INVERT_RIGHT = true;
-
 // left/right: -255..255 (negative = backward)
 void drive(int left, int right) {
   if (INVERT_LEFT)  left  = -left;
@@ -65,14 +80,20 @@ void drive(int left, int right) {
 void stopCar() { drive(0, 0); }
 
 void handle(const String& cmd) {
+  if (cmd.startsWith("LED:") && cmd.length() > 4) {   // does not touch the motors or the motor failsafe
+    ledState = cmd.charAt(4);                         // R / O(FF)
+    lastLedCmd = millis();
+    return;
+  }
   if (cmd == "BEEP") {                    // does not touch the motors or the failsafe timer
     beepUntil = millis() + 300;
     return;
   }
-  if      (cmd == "GO")   drive(SPEED_GO, SPEED_GO);
-  else if (cmd == "SLOW") drive(SPEED_SLOW, SPEED_SLOW);
-  else if (cmd == "TURN") drive(SPEED_TURN, -SPEED_TURN);   // spin right
-  else if (cmd == "STOP") stopCar();
+  if      (cmd == "GO")    drive(SPEED_GO, SPEED_GO);
+  else if (cmd == "SLOW")  drive(SPEED_SLOW, SPEED_SLOW);
+  else if (cmd == "TURN")  drive(SPEED_TURN, -SPEED_TURN);   // spin right
+  else if (cmd == "TURNL") drive(-SPEED_TURN, SPEED_TURN);   // spin left
+  else if (cmd == "STOP")  stopCar();
   else return;                            // unknown text: ignore
   lastDriveCmd = millis();
 }
@@ -82,10 +103,19 @@ void setup() {
   pinMode(IN1, OUTPUT); pinMode(IN2, OUTPUT);
   pinMode(IN3, OUTPUT); pinMode(IN4, OUTPUT);
   pinMode(BUZZER, OUTPUT);
+  digitalWrite(BUZZER, BUZZER_OFF);  // Keep buzzer OFF initially
+
+  pinMode(LED_R, OUTPUT);
   pwmSetup(ENA); pwmSetup(ENB);
   stopCar();
 
   WiFi.mode(WIFI_STA);
+
+  // Configure static IP
+  if (!WiFi.config(local_IP, gateway, subnet, primaryDNS, secondaryDNS)) {
+    Serial.println("Static IP configuration failed!");
+  }
+
   WiFi.begin(WIFI_SSID, WIFI_PASS);
   Serial.print("Connecting");
   while (WiFi.status() != WL_CONNECTED) { delay(300); Serial.print("."); }
@@ -110,5 +140,9 @@ void loop() {
   // Failsafe: laptop crashed, Wi-Fi dropped, or camera froze -> stop
   if (millis() - lastDriveCmd > FAILSAFE_MS) stopCar();
 
-  digitalWrite(BUZZER, millis() < beepUntil);
+  digitalWrite(BUZZER, millis() < beepUntil ? BUZZER_ON : BUZZER_OFF);
+
+  // LEDs go dark if the laptop stops talking, so a stale light is never left on
+  char led = (millis() - lastLedCmd < FAILSAFE_MS) ? ledState : 'O';
+  digitalWrite(LED_R, led == 'R');
 }

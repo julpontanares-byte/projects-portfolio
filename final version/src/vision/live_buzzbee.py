@@ -6,15 +6,12 @@ live_buzzbee.py - BuzzBee delivery robot: SEE (camera + YOLO) -> DECIDE (state m
   python src/vision/live_buzzbee.py --app droidcam --phone-ip 192.168.1.5     # DroidCam app (port 4747)
   python src/vision/live_buzzbee.py --source http://192.168.1.5:8080/video   # or give any stream URL yourself
   python src/vision/live_buzzbee.py --source dataset/test/images --shuffle     # replay still images (no camera)
-  python src/vision/live_buzzbee.py --app ipwebcam --phone-ip 192.168.1.5 --esp-ip 192.168.1.60   # full robot
-  python src/vision/live_buzzbee.py --dest womens ...                  # only the women's restroom, then exit
+  python live_buzzbee_esp.py --app ipwebcam --phone-ip 192.168.1.5 --esp-ip 192.168.1.60   # full robot
   python src/vision/live_buzzbee.py --selftest                         # checks the decision logic, no camera needed
 
-Keys:  SPACE = Start / Start again   D = change destination (while stopped)   E = EMERGENCY STOP   S = screenshot   F = fullscreen on/off   Q or ESC = quit
+Keys:  SPACE = Start / Start again   C = learn floor colour   D = change destination (while stopped)   E = EMERGENCY STOP   S = screenshot   F = fullscreen on/off   Q or ESC = quit
 
 THE RULES (what the robot does)
-  --dest both (default) | mens | womens | exit   chooses which restroom(s) must be reached before the exit.
-       D changes it while the robot is stopped. Other restroom signs are shown but not delivered to.
   men's / women's restroom = the two target destinations. BOTH must be reached, in whatever order the camera sees them.
     reached first  -> STOP, beep, "First BuzzBee Delivery Done!", then drive on
     reached second -> STOP, beep, "All BuzzBee Delivery Done!", then drive on to the exit
@@ -25,9 +22,7 @@ THE RULES (what the robot does)
   slippery_floor = "BuzzBee is Slowing Down" (SLOW) while it is visible (or only when near: --slow-h).
   no_entry = STOP (pause), "BuzzBee Can't Go Here", then TURN until the sign is out of view, then search again.
 
-COMMANDS: GO, SLOW, STOP, TURN, BEEP. With --esp-ip they are sent to the ESP32 as UDP packets (port 4210) and the
-        current command is repeated every 0.1 s; the ESP32 must stop its motors if it hears nothing for 0.5 s.
-        Without --esp-ip they are only printed (dry run).
+COMMANDS sent to the robot (printed now; the ESP32 link plugs into Commander later): GO, SLOW, STOP, TURN, BEEP.
 SAFETY: starts in READY (does not move until SPACE). E = emergency stop. No camera frames for 1 s -> STOP.
         Turning ends by what the camera sees, never by a timer. A turn that finds nothing for 20 s -> STOP ("lost").
         Waiting times (pause, dwell) are pauses with the motors stopped, not timed driving.
@@ -229,6 +224,11 @@ class Brain:
         return Decision("GO", "RUNNING", "BuzzBee is searching")
 
 
+def led_for(dec):
+    """Red LED: on while the robot is stopped at a reached destination (same moment as the buzzer beep)."""
+    return "R" if dec.state == "DWELL" else "OFF"
+
+
 # =============================================================================== ACT
 class Commander:
     """Sends GO / SLOW / STOP / TURN / BEEP to the ESP32 over UDP.
@@ -240,6 +240,7 @@ class Commander:
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM) if esp_ip else None
         self.last = None
         self.last_tx = 0.0
+        self.last_led, self.led_tx = None, 0.0
         if self.addr:
             print(f"[CMD] sending to ESP32 at {esp_ip}:{port}")
         else:
@@ -262,6 +263,18 @@ class Commander:
         elif now - self.last_tx >= self.HEARTBEAT:
             self._tx(cmd)
             self.last_tx = now
+
+    def led(self, code):
+        """Red LED on the ESP32: R / OFF. Resent like a heartbeat; the ESP32 turns it off if it goes quiet."""
+        now = time.monotonic()
+        if code != self.last_led:
+            print(f"[LED] {code}")
+            self.last_led = code
+            self._tx(f"LED:{code}")
+            self.led_tx = now
+        elif now - self.led_tx >= self.HEARTBEAT:
+            self._tx(f"LED:{code}")
+            self.led_tx = now
 
     def one_shot(self, cmd):
         print(f"[CMD] {cmd}")
@@ -359,6 +372,120 @@ class ImageFolder:
         return True, frame
 
 
+# =============================================================================== OBSTACLE AVOIDANCE (vision only)
+class FloorGuard:
+    """Camera-only wall / obstacle avoidance (no sensors).
+
+    Idea: the patch of floor right in front of the robot tells us what 'floor' looks like (colour in CIELAB).
+    Every frame, the near part of the image (a band low in the frame) is compared with that colour. Floor pixels
+    are 'free'; anything else (a wall, a box, a person's legs) is 'not floor'. When a wall gets close, its bottom
+    edge moves down into the band and the share of floor in the band's centre drops. If the centre is not
+    free enough, GO/SLOW is replaced by a spin toward the side with more floor, until the centre is free again.
+    Signs, STOP and TURN commands from the Brain pass through untouched."""
+    SMALL = (160, 120)                       # analysis size (fast on a laptop CPU)
+    PATCH = (0.78, 0.94, 0.35, 0.65)         # calibration patch: rows, cols (fractions) = floor just ahead of the robot
+
+    def __init__(self, band_top=0.62, floor_min=0.55, timeout=15.0):
+        self.band_top, self.floor_min, self.timeout = band_top, floor_min, timeout
+        self.mean = self.tol = None
+        self.mask = None
+        self.fr = (1.0, 1.0, 1.0)            # floor share in the left / centre / right third of the near band
+        self.blocked, self.low, self.ok, self.dir, self.since = False, 0, 0, "TURN", 0.0
+        self.status = "CALIBRATE: face clear floor, press C"
+
+    @property
+    def calibrated(self):
+        return self.mean is not None
+
+    def _lab(self, cv2, frame):
+        small = cv2.resize(frame, self.SMALL, interpolation=cv2.INTER_AREA)
+        return cv2.cvtColor(cv2.GaussianBlur(small, (5, 5), 0), cv2.COLOR_BGR2LAB).astype("float32")
+
+    def calibrate(self, cv2, frame):
+        import numpy as np
+        lab = self._lab(cv2, frame)
+        h, w = lab.shape[:2]
+        r0, r1, c0, c1 = self.PATCH
+        patch = lab[int(h * r0):int(h * r1), int(w * c0):int(w * c1)].reshape(-1, 3)
+        self.mean = patch.mean(axis=0)
+        self.tol = np.clip(3.0 * patch.std(axis=0), [28, 7, 7], [60, 18, 18])   # L may vary (shading), colour less
+        self.blocked, self.low, self.ok = False, 0, 0
+        self.status = "floor learned"
+        print(f"[FLOOR] calibrated (Lab mean {self.mean.round(0).tolist()}, tolerance {self.tol.round(0).tolist()})")
+
+    def update(self, cv2, frame):
+        """Measure the floor share in the near band. Call once per frame."""
+        import numpy as np
+        if not self.calibrated:
+            self.mask = None
+            return
+        lab = self._lab(cv2, frame)
+        d = np.abs(lab - self.mean)
+        m = ((d[..., 0] <= self.tol[0]) & (d[..., 1] <= self.tol[1]) & (d[..., 2] <= self.tol[2])).astype("uint8")
+        m = cv2.morphologyEx(m, cv2.MORPH_OPEN, np.ones((3, 3), "uint8"))
+        self.mask = m
+        h, w = m.shape
+        band = m[int(h * self.band_top):int(h * 0.97)]
+        t = w // 3
+        self.fr = (float(band[:, :t].mean()), float(band[:, t:2 * t].mean()), float(band[:, 2 * t:].mean()))
+
+    def reset(self):
+        self.blocked, self.low, self.ok = False, 0, 0
+
+    def filter(self, cmd, now):
+        """Returns the command that is safe to send."""
+        if cmd not in ("GO", "SLOW"):
+            self.reset()
+            return cmd
+        if not self.calibrated:
+            return "STOP"                                  # never drive without knowing what the floor looks like
+        centre = self.fr[1]
+        if not self.blocked:
+            self.low = self.low + 1 if centre < self.floor_min else 0
+            if self.low >= 2:                               # 2 frames in a row, so one bad frame does nothing
+                self.blocked, self.ok, self.since = True, 0, now
+                self.dir = "TURNL" if self.fr[0] > self.fr[2] else "TURN"   # spin toward the freer side
+                print(f"[FLOOR] blocked (L{self.fr[0]:.2f} C{centre:.2f} R{self.fr[2]:.2f}) -> {self.dir}")
+        else:
+            self.ok = self.ok + 1 if centre > self.floor_min + 0.15 else 0
+            if self.ok >= 2:
+                self.blocked = False
+                self.low = 0
+                print("[FLOOR] clear")
+        if self.blocked:
+            if now - self.since > self.timeout:
+                self.status = "STUCK - stopped (press C on clear floor)"
+                return "STOP"
+            self.status = f"OBSTACLE - turning {'left' if self.dir == 'TURNL' else 'right'}"
+            return self.dir
+        self.status = "path clear"
+        return cmd
+
+    def overlay(self, cv2, frame):
+        """Draws the near band, the free-space shares and the non-floor area in red."""
+        import numpy as np
+        out = frame.copy()
+        h, w = out.shape[:2]
+        y0, y1 = int(h * self.band_top), int(h * 0.97)
+        if self.mask is not None:
+            m = cv2.resize(self.mask, (w, h), interpolation=cv2.INTER_NEAREST)
+            red = out.copy()
+            red[:, :] = (0, 0, 255)
+            bad = (m == 0)
+            bad[:y0] = False
+            bad[y1:] = False
+            out[bad] = (0.65 * out[bad] + 0.35 * red[bad]).astype("uint8")
+        col = (0, 0, 255) if self.blocked or not self.calibrated else (0, 200, 0)
+        cv2.rectangle(out, (0, y0), (w - 1, y1), col, 2)
+        for i in (1, 2):
+            cv2.line(out, (w * i // 3, y0), (w * i // 3, y1), col, 1)
+        sc = h / 480.0
+        for i, v in enumerate(self.fr):
+            cv2.putText(out, f"{v:.2f}", (w * i // 3 + 8, y0 + int(24 * sc)), cv2.FONT_HERSHEY_SIMPLEX, 0.7 * sc, col, 2)
+        cv2.putText(out, self.status, (8, int(28 * sc)), cv2.FONT_HERSHEY_SIMPLEX, 0.7 * sc, col, 2)
+        return out
+
+
 # =============================================================================== DISPLAY
 COLORS = {"GO": (70, 160, 60), "SLOW": (0, 165, 255), "STOP": (50, 50, 220), "TURN": (180, 80, 160)}
 BOX = {"exit": (80, 200, 80), "mens_restroom": (230, 160, 40), "womens_restroom": (200, 90, 230),
@@ -434,9 +561,9 @@ def draw(cv2, frame, dets, dec, brain, fps, lat_ms, cmd, tag="", W=1280, H=720):
     put_right(cv2, cv, f"{fps:.0f} FPS | {lat_ms:.0f} ms", W - m, y2, int(W * 0.3), 0.9 * k, (200, 255, 200))
     y3 = H - int(ph * 0.08)
     if tag:
-        put_fit(cv2, cv, tag, m, y3, int(W * 0.35), 0.6 * k, (190, 190, 190), 1)
-    put_right(cv2, cv, "SPACE start | D destination | E emergency stop | S screenshot | F fullscreen | Q quit", W - m, y3,
-              int(W * 0.62), 0.6 * k, (190, 190, 190), 1)
+        put_fit(cv2, cv, tag, m, y3, int(W * 0.42), 0.6 * k, (190, 190, 190), 1)
+    put_right(cv2, cv, "SPACE start | C learn floor | D destination | E emergency stop | S screenshot | F fullscreen | Q quit", W - m, y3,
+              int(W * 0.55), 0.6 * k, (190, 190, 190), 1)
     return cv
 
 
@@ -474,6 +601,8 @@ def run(a, detector=None):
         sys.exit(f"Cannot open video source {a.source}\n"
                 "Phone stream: check the app is started ('Start server'), phone and laptop are on the SAME Wi-Fi,\n"
                 "and open the URL in a browser first. IP Webcam alternative: --path /videofeed")
+    guard = None if (folder or a.no_avoid) else FloorGuard(a.floor_row, a.floor_min, a.avoid_timeout)
+    cur_frame = [None]
     cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
     is_stream = isinstance(src, int) or str(src).lower().startswith(("http", "rtsp"))
     threaded = is_stream if a.threaded is None else a.threaded
@@ -505,6 +634,11 @@ def run(a, detector=None):
             cmdr.send("STOP")
         elif k in (ord("d"), ord("D")):
             brain.next_dest()
+        elif k in (ord("c"), ord("C")):
+            if guard and cur_frame[0] is not None:
+                guard.calibrate(cv2, cur_frame[0])
+            elif guard:
+                print("[FLOOR] no camera frame yet")
         elif k in (ord("f"), ord("F")):
             full[0] = not full[0]
             cv2.setWindowProperty(win, cv2.WND_PROP_FULLSCREEN, cv2.WINDOW_FULLSCREEN if full[0] else cv2.WINDOW_NORMAL)
@@ -548,7 +682,13 @@ def run(a, detector=None):
             dets = detector(frame)
             now = time.monotonic()
             dec = brain.update(dets, now)
-            cmdr.send(dec.cmd)
+            cmd = dec.cmd
+            if guard:
+                cur_frame[0] = frame
+                guard.update(cv2, frame)
+                cmd = guard.filter(cmd, now)
+            cmdr.send(cmd)
+            cmdr.led(led_for(dec))
             for e in dec.events:
                 cmdr.one_shot(e)
             lat = (time.monotonic() - ts) * 1000
@@ -563,14 +703,15 @@ def run(a, detector=None):
                 print(f"[{dec.state}] {dec.banner}" + (f"  ({dec.sub})" if dec.sub else ""))
             if a.headless:
                 continue
-            out = draw(cv2, frame, dets, dec, brain, fps, lat, dec.cmd, cap.tag() if folder else "", UI_W, UI_H)
+            shown = guard.overlay(cv2, frame) if guard else frame
+            out = draw(cv2, shown, dets, dec, brain, fps, lat, cmd, cap.tag() if folder else "", UI_W, UI_H)
             cv2.imshow(win, out)
             k = cv2.waitKey(1) & 0xFF
             if handle(k, out) or cv2.getWindowProperty(win, cv2.WND_PROP_VISIBLE) < 1:
                 break
     finally:
         cmdr.send("STOP")
-        cmdr.one_shot("STOP")          # UDP can drop packets: send the last STOP again
+        cmdr.led("OFF")
         if grab:
             grab.stop()
         cap.release()
@@ -650,6 +791,45 @@ def selftest():
     # ---- cannot change destination while driving
     b = Brain(cfg, autostart=True)
     assert not b.set_dest("exit") and b.dest == "both"
+    # ---- red LED + buzzer at a reached destination
+    D_ = lambda cmd, st: Decision(cmd, st, "")
+    assert led_for(D_("STOP", "DWELL")) == "R"
+    for st, cm in (("RUNNING", "GO"), ("RUNNING", "SLOW"), ("NOENTRY_PAUSE", "STOP"), ("TURNING", "TURN"), ("FINISHED", "STOP"), ("READY", "STOP")):
+        assert led_for(D_(cm, st)) == "OFF", st
+    print("PASS red LED: on only while stopped at a reached destination")
+    # ---- camera-only obstacle avoidance (FloorGuard) on synthetic frames
+    import numpy as np, cv2
+    rng = np.random.default_rng(0)
+    def scene(wall=None):
+        f = np.full((480, 640, 3), (150, 160, 170), np.uint8)
+        f = np.clip(f.astype(int) + rng.integers(-6, 7, f.shape), 0, 255).astype(np.uint8)
+        f[:230] = (70, 90, 200)                              # far wall / background colour
+        if wall:
+            y0, x0, x1 = wall
+            f[y0:, x0:x1] = (40, 40, 200)                    # a wall-coloured obstacle in front
+        return f
+    g = FloorGuard()
+    g.update(cv2, scene())
+    assert g.filter("GO", 0.0) == "STOP", "no calibration -> no driving"
+    print("PASS floor guard: refuses to drive before the floor is learned")
+    g.calibrate(cv2, scene())
+    g.update(cv2, scene()); assert g.filter("GO", 1.0) == "GO"
+    print("PASS floor guard: clear floor -> GO")
+    wall = scene((260, 150, 640))                            # wall covers centre + right, left is free
+    for i in range(3):
+        g.update(cv2, wall); c = g.filter("GO", 2.0 + i * 0.1)
+    assert c == "TURNL", c
+    print("PASS floor guard: wall ahead -> spins toward the free (left) side")
+    assert g.filter("STOP", 2.5) == "STOP" and not g.blocked
+    for i in range(3):
+        g.update(cv2, scene()); c = g.filter("GO", 3.0 + i * 0.1)
+    assert c == "GO", c
+    print("PASS floor guard: STOP passes through; clear again -> GO")
+    g2 = FloorGuard(timeout=2.0); g2.calibrate(cv2, scene())
+    for i in range(3):
+        g2.update(cv2, wall); g2.filter("GO", 0.1 * i)
+    g2.update(cv2, wall); assert g2.filter("GO", 5.0) == "STOP"
+    print("PASS floor guard: turns too long without a clear path -> STOP")
     print("\nALL DECISION-LOGIC CHECKS PASSED")
 
 
@@ -663,6 +843,10 @@ def main():
     ap.add_argument("--model", default="models/best.pt")
     ap.add_argument("--dest", choices=list(DESTS), default="both",
                     help="both = men's + women's restroom then exit | mens | womens | exit (press D to change while stopped)")
+    ap.add_argument("--no-avoid", action="store_true", help="turn off the camera-only wall/obstacle avoidance")
+    ap.add_argument("--floor-row", type=float, default=0.62, help="top of the near band as a fraction of image height (lower number = reacts to walls earlier)")
+    ap.add_argument("--floor-min", type=float, default=0.55, help="minimum floor share in the centre of the band (higher = reacts earlier)")
+    ap.add_argument("--avoid-timeout", type=float, default=15.0, help="seconds of avoiding before the robot gives up and stops")
     ap.add_argument("--esp-ip", default=None, help="ESP32 IP address (printed in its Serial Monitor); omit for dry run")
     ap.add_argument("--esp-port", type=int, default=4210)
     ap.add_argument("--conf", type=float, default=0.5)
@@ -686,7 +870,7 @@ def main():
     ap.add_argument("--headless", action="store_true", help="no window (tests)")
     ap.add_argument("--threaded", dest="threaded", action="store_true", default=None)
     ap.add_argument("--no-threaded", dest="threaded", action="store_false")
-    ap.add_argument("--log-dir", default="results/tests")
+    ap.add_argument("--log-dir", default="results/test_2")
     ap.add_argument("--shot-dir", default="demonstration/screenshots")
     ap.add_argument("--selftest", action="store_true")
     a = ap.parse_args()
