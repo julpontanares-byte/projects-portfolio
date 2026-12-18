@@ -1,0 +1,21 @@
+time,state,cmd,banner,event,detections
+2026-12-19T03:31:41.117,READY,STOP,Press SPACE to start BuzzBee Delivery,,exit:0.91:0.18
+2026-12-19T03:31:45.874,RUNNING,GO,BuzzBee is searching,,slippery_floor:0.94:0.55
+2026-12-19T03:31:46.272,RUNNING,SLOW,BuzzBee is Slowing Down,,slippery_floor:0.94:0.55
+2026-12-19T03:31:48.538,RUNNING,GO,BuzzBee is searching,,exit:0.67:0.15
+2026-12-19T03:32:04.236,RUNNING,SLOW,BuzzBee is Slowing Down,,slippery_floor:0.94:0.64
+2026-12-19T03:32:07.130,RUNNING,GO,BuzzBee is searching,,
+2026-12-19T03:32:16.852,RUNNING,GO,Exit seen - 2 deliveries left,,exit:0.71:0.34
+2026-12-19T03:32:19.502,RUNNING,GO,BuzzBee is searching,,mens_restroom:0.51:0.24
+2026-12-19T03:32:19.707,RUNNING,GO,Heading to Men's Restroom,,mens_restroom:0.51:0.24
+2026-12-19T03:32:22.605,RUNNING,GO,BuzzBee is searching,,
+2026-12-19T03:32:32.304,RUNNING,GO,Exit seen - 2 deliveries left,,exit:0.76:0.46
+2026-12-19T03:32:34.899,RUNNING,GO,BuzzBee is searching,,exit:0.90:0.23
+2026-12-19T03:33:09.087,RUNNING,GO,Exit seen - 2 deliveries left,,exit:0.80:0.68
+2026-12-19T03:33:11.740,RUNNING,GO,BuzzBee is searching,,
+2026-12-19T03:33:30.368,RUNNING,SLOW,BuzzBee is Slowing Down,,slippery_floor:0.97:0.94
+2026-12-19T03:33:36.544,RUNNING,GO,BuzzBee is searching,,no_entry:0.93:0.88
+2026-12-19T03:33:36.793,NOENTRY_PAUSE,STOP,BuzzBee Can't Go Here,,no_entry:0.93:0.88
+2026-12-19T03:33:38.395,TURNING,TURN,BuzzBee Can't Go Here,,no_entry:0.93:0.88
+2026-12-19T03:33:43.881,RUNNING,GO,BuzzBee is searching,,
+2026-12-19T03:33:52.290,ESTOP,STOP,EMERGENCY STOP,,mens_restroom:0.86:0.84

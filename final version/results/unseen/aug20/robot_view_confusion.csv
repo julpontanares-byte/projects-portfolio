@@ -1,0 +1,7 @@
+true \ predicted,exit,mens_restroom,womens_restroom,no_entry,slippery_floor,MISSED
+exit,10,0,0,0,0,10
+mens_restroom,3,3,0,0,0,14
+womens_restroom,0,0,1,0,0,19
+no_entry,0,0,0,19,0,1
+slippery_floor,0,0,0,0,19,1
+background (false alarm),2,0,0,0,0,0
