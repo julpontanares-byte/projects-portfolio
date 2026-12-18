@@ -6,7 +6,7 @@ live_buzzbee.py - BuzzBee delivery robot: SEE (camera + YOLO) -> DECIDE (state m
   python src/vision/live_buzzbee.py --app droidcam --phone-ip 192.168.1.5     # DroidCam app (port 4747)
   python src/vision/live_buzzbee.py --source http://192.168.1.5:8080/video   # or give any stream URL yourself
   python src/vision/live_buzzbee.py --source dataset/test/images --shuffle     # replay still images (no camera)
-  python live_buzzbee_esp.py --app ipwebcam --phone-ip 192.168.1.5 --esp-ip 192.168.1.60   # full robot
+  python src/vision/live_buzzbee.py --app ipwebcam --phone-ip 192.168.1.5 --esp-ip 192.168.137.200   # full robot
   python src/vision/live_buzzbee.py --selftest                         # checks the decision logic, no camera needed
 
 Keys:  SPACE = Start / Start again   C = learn floor colour   D = change destination (while stopped)   E = EMERGENCY STOP   S = screenshot   F = fullscreen on/off   Q or ESC = quit
@@ -21,11 +21,13 @@ THE RULES (what the robot does)
        Exit seen too early -> ignored ("Exit seen - N delivery left").
   slippery_floor = "BuzzBee is Slowing Down" (SLOW) while it is visible (or only when near: --slow-h).
   no_entry = STOP (pause), "BuzzBee Can't Go Here", then TURN until the sign is out of view, then search again.
-
-COMMANDS sent to the robot (printed now; the ESP32 link plugs into Commander later): GO, SLOW, STOP, TURN, BEEP.
+COMMANDS sent to the ESP32 over UDP (only printed when --esp-ip is not given): GO, SLOW, STOP, TURN, TURNL, BEEP, plus LED:R / LED:OFF.
 SAFETY: starts in READY (does not move until SPACE). E = emergency stop. No camera frames for 1 s -> STOP.
         Turning ends by what the camera sees, never by a timer. A turn that finds nothing for 20 s -> STOP ("lost").
         Waiting times (pause, dwell) are pauses with the motors stopped, not timed driving.
+OBSTACLES: camera only. FloorGuard learns the floor colour (press C while facing clear floor). If the floor ahead is
+        blocked, GO/SLOW is replaced by a spin (TURN / TURNL) toward the freer side. It refuses to drive until the floor is learned.
+        Turn it off with --no-avoid. Not used when replaying still images.
 DISTANCE: "reached" = the sign's box height is >= --reach-h of the frame height (bigger = closer). These
         defaults are GUESSES: calibrate them on the real robot with the phone mounted.
 """
@@ -651,7 +653,7 @@ def run(a, detector=None):
             print("saved", fn.name + ".png")
         return k in (ord("q"), 27)
 
-    print("BuzzBee ready. SPACE = start, D = change destination, E = emergency stop, S = screenshot, F = fullscreen, Q/ESC = quit.")
+    print("BuzzBee ready. SPACE = start, C = learn floor, D = change destination, E = emergency stop, S = screenshot, F = fullscreen, Q/ESC = quit.")
     try:
         while True:
             if grab:
@@ -694,9 +696,9 @@ def run(a, detector=None):
             lat = (time.monotonic() - ts) * 1000
             fps = 0.9 * fps + 0.1 / max(now - t_prev, 1e-6) if fps else 1 / max(now - t_prev, 1e-6)
             t_prev = now
-            key = (dec.state, dec.cmd, dec.banner)
+            key = (dec.state, cmd, dec.banner)
             if key != last_key or dec.events:
-                log.writerow([datetime.now().isoformat(timespec="milliseconds"), dec.state, dec.cmd, dec.banner,
+                log.writerow([datetime.now().isoformat(timespec="milliseconds"), dec.state, cmd, dec.banner,
                               "|".join(dec.events), ";".join(f"{d.name}:{d.conf:.2f}:{d.hfrac:.2f}" for d in dets)])
                 logf.flush()
                 last_key = key
@@ -710,7 +712,7 @@ def run(a, detector=None):
             if handle(k, out) or cv2.getWindowProperty(win, cv2.WND_PROP_VISIBLE) < 1:
                 break
     finally:
-        cmdr.send("STOP")
+        cmdr.one_shot("STOP")
         cmdr.led("OFF")
         if grab:
             grab.stop()
@@ -870,7 +872,7 @@ def main():
     ap.add_argument("--headless", action="store_true", help="no window (tests)")
     ap.add_argument("--threaded", dest="threaded", action="store_true", default=None)
     ap.add_argument("--no-threaded", dest="threaded", action="store_false")
-    ap.add_argument("--log-dir", default="results/test_2")
+    ap.add_argument("--log-dir", default="results/tests")
     ap.add_argument("--shot-dir", default="demonstration/screenshots")
     ap.add_argument("--selftest", action="store_true")
     a = ap.parse_args()

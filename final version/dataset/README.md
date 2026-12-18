@@ -38,7 +38,8 @@ than the image counts; that is why the validation and test splits keep **one pic
 | Training (images containing the class) | 1,499 | 300 | 300 | 300 | 300 | 300 |
 | Validation | 100 | 43 | 13 | 17 | 6 | 21 |
 | Testing | 102 | 45 | 11 | 16 | 7 | 23 |
-| Unseen (robot camera) | TODO | TODO | TODO | TODO | TODO | TODO |
+| Unseen (our photos) | 67 | 20 | 10 | 11 | 20 | 6 |
+| Unseen, balanced copy (`unseen_aug`) | 100 | 20 | 20 | 20 | 20 | 20 | TODO |
 
 Training split before balancing: exit 598, mens 230, womens 155, no_entry 131, slippery 347 (1,460 images).
 `augment_train.py` then moved 345 extra images (exit 298, slippery 47) to `dataset_raw/_trimmed_from_train/` and added 384 augmented
@@ -52,7 +53,8 @@ dataset/
   data.yaml          class list and split paths (used by YOLO)
   manifest.csv       every image: split, file, source, original split/file, classes, group id
   train/ valid/ test/   images/ and labels/ (YOLO txt: class x_center y_center width height, normalised)
-  unseen_test/       robot-camera images, NOT referenced by data.yaml, never used for training or validation
+  unseen/            our own photos, images/ + labels/ (YOLO txt), NOT referenced by data.yaml, never used for training or validation
+  unseen_aug/        the same photos (resized to 1600 px) plus augmented copies so that every class has 20 images (test 2)
 ```
 
 ## How the dataset was built
@@ -61,8 +63,29 @@ dataset/
 2. `python src/training/count_raw.py dataset_raw` counts images per class per source.
 3. `python src/training/prepare_dataset.py` (dry run) then `--write`: remap, de-duplicate, group, split 70/15/15 (seed 42).
 4. `python src/training/augment_train.py` (dry run) then `--write`: balance the training split to 300 per class.
+5. Unseen set: `python src/testing/eval_unseen.py` evaluates `dataset/unseen/` (test 1). `python src/testing/augment_unseen.py --write` builds
+   `dataset/unseen_aug/` (test 2), and `python src/testing/eval_unseen.py --images dataset/unseen_aug --name aug20` evaluates it. Results go to `results/unseen/`.
 
 ## Unseen set
 
-TODO: how many images, which phone and mounting height, which locations and lighting, how the boxes were labelled,
-and confirmation that none of these images was used in training or validation.
+67 photos taken by the team with TODO: phone model, held TODO: mounting height / how, in TODO: locations, under TODO: lighting.
+Each photo contains one sign and was labelled with one box in makesense.ai (YOLO format; the class order was checked against `data.yaml`).
+The photos are in `dataset/unseen/` and were never used for training or validation. A near-duplicate check against all train, valid and
+test images found no overlap.
+
+| Class | Photos |
+|---|---|
+| exit | 20 |
+| mens_restroom | 10 |
+| womens_restroom | 11 |
+| no_entry | 20 |
+| slippery_floor | 6 |
+
+The signs include designs that are not in the training data (for example a "Comfort Room" plaque and MALE/FEMALE tags), so this set measures how
+well the model copes with signs it has never seen.
+
+**Balanced copy (test 2).** `src/testing/augment_unseen.py` copies all 67 photos (resized to at most 1600 px) into `dataset/unseen_aug/` and adds augmented
+copies of the under-represented classes (10 mens, 9 womens, 14 slippery_floor) until every class has 20 images (100 in total). The copies are made only
+from the unseen photos, with a random rotation (up to 12 degrees), zoom (0.75 to 1.25), shift, brightness, contrast, colour, blur and noise, and no mirroring.
+The box is moved with the picture. Because the copies come from the same photos they are not new samples, so test 1 (the 67 originals) is the main result and test 2 is a
+robustness check. Results: [`../results/unseen/README.md`](../results/unseen/README.md).
