@@ -1,3 +1,14 @@
-# Test 2: Group project specialization (delivery)
+# Test 2: Group Project Specialization (Vision-Based Autonomous Delivery)
 
-TODO: results and notes.
+The robot must identify its destinations from live camera input, navigate, stop at the correct zone and signal with
+an LED or buzzer. BuzzBee has two target destinations (men's and women's restroom) and must reach both, then the exit.
+
+- Program: `src/vision/live_buzzbee.py` (decision rules in the main README)
+- Run logs: `run_<date_time>.csv` in this folder (written automatically on every run). Columns: time, state, command, banner, event, detections.
+- Video: TODO link
+- Course layout and where the signs were placed: TODO
+- Attempts and outcomes (fill in after the test runs):
+
+| Run | Date | Sequence seen | Delivered both? | Stopped at exit? | Notes |
+|---|---|---|---|---|---|
+| 1 | TODO | TODO | TODO | TODO | TODO |
