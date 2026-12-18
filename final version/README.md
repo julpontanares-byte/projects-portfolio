@@ -25,6 +25,10 @@ On the way it slows down at a **slippery floor** sign and stops and turns around
 The robot is never driven by hand, by a prerecorded video, or by timed motor commands: every action comes from
 what the live camera sees.
 
+**Destination:** by default BuzzBee must reach both restrooms and then the exit (`--dest both`). The operator can instead choose
+`--dest mens`, `--dest womens` (one restroom, then the exit) or `--dest exit` (straight to the exit), or press **D** while the robot is
+stopped. A restroom sign that is not part of the chosen destination is shown but not delivered to.
+
 ## System overview
 
 ```
@@ -37,7 +41,7 @@ what the live camera sees.
 2. **DECIDE** - On the laptop, a YOLOv8n model detects the signs. A state machine turns the detections into a
    behaviour (below). A sign must be seen in several frames in a row before it counts, so one wrong frame cannot
    cause an action.
-3. **ACT** - The laptop sends one of five commands (`GO`, `SLOW`, `STOP`, `TURN`, `BEEP`) to the ESP32, which drives the motors through the L298N driver and switches the LED and buzzer for the delivery signal.
+3. **ACT** - The laptop sends one of five commands (`GO`, `SLOW`, `STOP`, `TURN`, `BEEP`) to the ESP32 as short UDP packets over Wi-Fi (port 4210). The ESP32 drives the motors through the L298N driver and switches the LED and buzzer for the delivery signal.
 
 ### Behaviour rules
 
@@ -54,8 +58,8 @@ i.e. the sign is close. After the exit, signs are still displayed with "Press St
 
 **Safety:** the robot starts stopped (READY) and moves only after **SPACE**. **E** is a software emergency stop.
 If no camera frame arrives for 1 s the program sends `STOP`. Turning ends by what the camera sees; a turn that cannot
-clear the sign within 20 s ends in `STOP`. TODO: describe the physical emergency stop (the rocker switch, once confirmed) and the ESP32 stop-on-silence
-watchdog once built.
+clear the sign within 20 s ends in `STOP`. The laptop repeats the current command every 0.1 s, and the ESP32 firmware stops the motors if it hears nothing for 0.5 s
+(laptop crash, Wi-Fi loss). TODO: confirm this in the firmware and describe the physical emergency stop (the rocker switch, once confirmed).
 
 ## Hardware used
 
@@ -64,7 +68,7 @@ Full component list with photos and the current build: [`demonstration/BuzzBee_D
 | # | Component | Role in BuzzBee |
 |---|---|---|
 | 1 | 4WD robot chassis (acrylic, four yellow DC gear motors with wheels) | Body of the robot; carries everything |
-| 2 | ESP32 development board with expansion board and heat sink | Receives the commands (`GO`, `SLOW`, `STOP`, `TURN`, `BEEP`) from the laptop and controls the motors, LED and buzzer. Programmed over a USB Type-C data cable; the laptop needs the CH340 USB-serial driver. TODO: confirm the link to the laptop (Wi-Fi planned) |
+| 2 | ESP32 development board with expansion board and heat sink | Receives the commands (`GO`, `SLOW`, `STOP`, `TURN`, `BEEP`) from the laptop and controls the motors, LED and buzzer. Programmed over a USB Type-C data cable; the laptop needs the CH340 USB-serial driver. Commands arrive as UDP packets over Wi-Fi (port 4210) |
 | 3 | L298N dual H-bridge motor driver | Drives the DC motors from the ESP32 signals |
 | 4 | Rocker switch | Power switch. TODO: say which supply it switches; if it cuts the motor battery it is the physical emergency stop |
 | 5 | Resistor assortment (1%, 10 ohm to 1 Mohm) | The 220 ohm one is used for the LED |
@@ -138,7 +142,7 @@ YOLOv8s was also trained as a comparison (test mAP50 0.950, about 1.5x slower pe
                                                                   |
  phone camera --Wi-Fi--> live_buzzbee.py: detect -> confirm -> state machine -> command --> ESP32 --> motors
                                   |
-                        results/test_2/run_*.csv  (log of every state change: SEE -> DECIDE -> ACT)
+                        results/tests/run_*.csv  (log of every state change: SEE -> DECIDE -> ACT)
 ```
 
 ## Repository layout
@@ -154,8 +158,8 @@ final version/
     robot/                      ESP32 firmware and robot control (TODO)
   dataset/                      prepared dataset + README
   models/                       best.pt + README
-  results/                      training, validation, test_1, test_2
-  demonstration/                photos, screenshots, videos (links) + README
+  results/                      training, validation, tests
+  demonstration/                photos, screenshots, video link + README
   report/                       final report (PDF)
 ```
 
@@ -184,12 +188,20 @@ python src/vision/live_buzzbee.py --app droidcam --phone-ip 192.168.1.5
 
 # 4. Replay still images, e.g. the test set (no camera)
 python src/vision/live_buzzbee.py --source dataset/test/images --shuffle
+
+# 5. Full robot: phone camera + commands to the ESP32 (IP address shown in the ESP32 Serial Monitor)
+python src/vision/live_buzzbee.py --app ipwebcam --phone-ip 192.168.1.5 --esp-ip 192.168.1.60
+
+# Choose the destination: both (default) | mens | womens | exit
+python src/vision/live_buzzbee.py --app ipwebcam --phone-ip 192.168.1.5 --esp-ip 192.168.1.60 --dest womens
 ```
 
-Keys: **SPACE** start / start again, **E** emergency stop, **S** screenshot (saved to `demonstration/screenshots/`),
+Without `--esp-ip` the commands are only printed (dry run), so everything above can be tried without the robot.
+
+Keys: **SPACE** start / start again, **D** change destination (only while stopped), **E** emergency stop, **S** screenshot (saved to `demonstration/screenshots/`),
 **F** fullscreen, **Q** or **Esc** quit. Distance thresholds (`--reach-h`, `--noentry-h`, `--slow-h`) must be calibrated
 on the real robot with the phone mounted; the box height is shown on each detection as `h=`.
-Every state change is logged to `results/test_2/run_<time>.csv`.
+Every state change is logged to `results/tests/run_<time>.csv`.
 
 To rebuild the dataset or retrain, see [`dataset/README.md`](dataset/README.md) and `src/training/train_colab.ipynb`.
 
@@ -203,7 +215,7 @@ To rebuild the dataset or retrain, see [`dataset/README.md`](dataset/README.md) 
 
 Known limits: on the test split the only errors were 4 wrong-class predictions out of 106 boxes (2 `no_entry` and 1 `womens_restroom` predicted as another class, and 1 `slippery_floor` as `no_entry`). `no_entry` has the fewest original photos and is
 the weakest class. The test split comes from the same sources as the training data, so the unseen-set result is the
-fair measure of real-world performance. TODO: add the unseen result and the Test 1 / Test 2 outcomes.
+fair measure of real-world performance. TODO: add the unseen result and the outcome of the delivery test runs.
 
 ## Links to required materials
 
@@ -212,8 +224,7 @@ fair measure of real-world performance. TODO: add the unseen result and the Test
 | Source code | [`src/`](src/) |
 | Dataset information | [`dataset/README.md`](dataset/README.md) |
 | Trained model | [`models/`](models/README.md) |
-| Test 1: Figure-8 line detection and tracking | [`results/test_1/README.md`](results/test_1/README.md) - video: TODO link |
-| Test 2: Specialization (delivery) | [`results/test_2/README.md`](results/test_2/README.md) - video: TODO link |
+| Specialization test (delivery): runs, logs, video | [`results/tests/README.md`](results/tests/README.md) - video: TODO link |
 | Photos, screenshots, SEE-DECIDE-ACT evidence | [`demonstration/README.md`](demonstration/README.md) |
 | Robot components and current build | [`demonstration/BuzzBee_Delivery_Robot_Build.pdf`](demonstration/BuzzBee_Delivery_Robot_Build.pdf) |
 | Final report | [`report/`](report/) (TODO) |

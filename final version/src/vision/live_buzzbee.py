@@ -6,12 +6,15 @@ live_buzzbee.py - BuzzBee delivery robot: SEE (camera + YOLO) -> DECIDE (state m
   python src/vision/live_buzzbee.py --app droidcam --phone-ip 192.168.1.5     # DroidCam app (port 4747)
   python src/vision/live_buzzbee.py --source http://192.168.1.5:8080/video   # or give any stream URL yourself
   python src/vision/live_buzzbee.py --source dataset/test/images --shuffle     # replay still images (no camera)
-  python live_buzzbee_esp.py --app ipwebcam --phone-ip 192.168.1.5 --esp-ip 192.168.1.60   # full robot
+  python src/vision/live_buzzbee.py --app ipwebcam --phone-ip 192.168.1.5 --esp-ip 192.168.1.60   # full robot
+  python src/vision/live_buzzbee.py --dest womens ...                  # only the women's restroom, then exit
   python src/vision/live_buzzbee.py --selftest                         # checks the decision logic, no camera needed
 
 Keys:  SPACE = Start / Start again   D = change destination (while stopped)   E = EMERGENCY STOP   S = screenshot   F = fullscreen on/off   Q or ESC = quit
 
 THE RULES (what the robot does)
+  --dest both (default) | mens | womens | exit   chooses which restroom(s) must be reached before the exit.
+       D changes it while the robot is stopped. Other restroom signs are shown but not delivered to.
   men's / women's restroom = the two target destinations. BOTH must be reached, in whatever order the camera sees them.
     reached first  -> STOP, beep, "First BuzzBee Delivery Done!", then drive on
     reached second -> STOP, beep, "All BuzzBee Delivery Done!", then drive on to the exit
@@ -22,7 +25,9 @@ THE RULES (what the robot does)
   slippery_floor = "BuzzBee is Slowing Down" (SLOW) while it is visible (or only when near: --slow-h).
   no_entry = STOP (pause), "BuzzBee Can't Go Here", then TURN until the sign is out of view, then search again.
 
-COMMANDS sent to the robot (printed now; the ESP32 link plugs into Commander later): GO, SLOW, STOP, TURN, BEEP.
+COMMANDS: GO, SLOW, STOP, TURN, BEEP. With --esp-ip they are sent to the ESP32 as UDP packets (port 4210) and the
+        current command is repeated every 0.1 s; the ESP32 must stop its motors if it hears nothing for 0.5 s.
+        Without --esp-ip they are only printed (dry run).
 SAFETY: starts in READY (does not move until SPACE). E = emergency stop. No camera frames for 1 s -> STOP.
         Turning ends by what the camera sees, never by a timer. A turn that finds nothing for 20 s -> STOP ("lost").
         Waiting times (pause, dwell) are pauses with the motors stopped, not timed driving.
@@ -429,9 +434,9 @@ def draw(cv2, frame, dets, dec, brain, fps, lat_ms, cmd, tag="", W=1280, H=720):
     put_right(cv2, cv, f"{fps:.0f} FPS | {lat_ms:.0f} ms", W - m, y2, int(W * 0.3), 0.9 * k, (200, 255, 200))
     y3 = H - int(ph * 0.08)
     if tag:
-        put_fit(cv2, cv, tag, m, y3, int(W * 0.42), 0.6 * k, (190, 190, 190), 1)
+        put_fit(cv2, cv, tag, m, y3, int(W * 0.35), 0.6 * k, (190, 190, 190), 1)
     put_right(cv2, cv, "SPACE start | D destination | E emergency stop | S screenshot | F fullscreen | Q quit", W - m, y3,
-              int(W * 0.55), 0.6 * k, (190, 190, 190), 1)
+              int(W * 0.62), 0.6 * k, (190, 190, 190), 1)
     return cv
 
 
@@ -565,6 +570,7 @@ def run(a, detector=None):
                 break
     finally:
         cmdr.send("STOP")
+        cmdr.one_shot("STOP")          # UDP can drop packets: send the last STOP again
         if grab:
             grab.stop()
         cap.release()
@@ -680,7 +686,7 @@ def main():
     ap.add_argument("--headless", action="store_true", help="no window (tests)")
     ap.add_argument("--threaded", dest="threaded", action="store_true", default=None)
     ap.add_argument("--no-threaded", dest="threaded", action="store_false")
-    ap.add_argument("--log-dir", default="results/test_2")
+    ap.add_argument("--log-dir", default="results/tests")
     ap.add_argument("--shot-dir", default="demonstration/screenshots")
     ap.add_argument("--selftest", action="store_true")
     a = ap.parse_args()
