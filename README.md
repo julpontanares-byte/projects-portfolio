@@ -6,13 +6,13 @@ BuzzBee is a delivery robot that reads indoor signs with a camera and decides wh
 **Course:** Computer Vision, BS Computer Science – 4A · **Group Project Specialization 4:** Vision-Based Autonomous Delivery Robot ·
 **Instructor:** Elena Clarexe Gulane
 
-| Group member |
-|---|
-| Ven John Rey Lavapie |
-| Ivy Pauline Muit |
-| Ayelyn Janne Panliboton |
-| Juliet Pontanares |
-| Rhea Lizza Sanglay |
+| Member | GitHub profile |
+|---|---|
+| Ven John Rey Lavapie | [github.com/username](https://github.com/username) |
+| Ivy Pauline Muit | [github.com/username](https://github.com/username) |
+| Ayelyn Janne Panliboton | [github.com/username](https://github.com/username) |
+| Juliet Pontanares | [github.com/username](https://github.com/username) |
+| Rhea Lizza Sanglay | [github.com/username](https://github.com/username) |
 
 ## What is in this repository
 
@@ -101,9 +101,8 @@ Without `--esp-ip` the Final program only prints its commands (dry run). The ful
 
 | Material | Location |
 |---|---|
-| Midterm report | TODO: link or file |
+| Midterm report | [`midterm version/report/`] |
 | Final report | TODO: link or file |
-| Demonstration video (delivery test) | TODO: link |
 | Final test logs and evidence | [`final version/results/tests/`](final%20version/results/tests/README.md) and [`final version/demonstration/`](final%20version/demonstration/README.md) |
 | Robot hardware, wiring and firmware | [`final version/src/robot/README.md`](final%20version/src/robot/README.md) |
 | Datasets and licenses | [`final version/dataset/README.md`](final%20version/dataset/README.md) (three Roboflow datasets, CC BY 4.0) and [`midterm version/dataset/README.md`](midterm%20version/dataset/README.md) (KPDL v11, CC BY-NC-SA 4.0) |
