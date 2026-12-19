@@ -1,0 +1,31 @@
+time,state,cmd,banner,event,detections
+2026-12-17T18:34:13.483,READY,STOP,Press SPACE to start BuzzBee Delivery,,slippery_floor:0.94:0.25
+2026-12-17T18:34:30.190,RUNNING,GO,BuzzBee is searching,,exit:0.94:0.33
+2026-12-17T18:34:30.791,RUNNING,GO,Exit seen - 2 deliveries left,,exit:0.94:0.33
+2026-12-17T18:34:32.033,RUNNING,GO,BuzzBee is searching,,slippery_floor:0.85:0.70
+2026-12-17T18:34:32.317,RUNNING,SLOW,BuzzBee is Slowing Down,,slippery_floor:0.85:0.70
+2026-12-17T18:34:35.259,RUNNING,GO,BuzzBee is searching,,exit:0.88:0.08
+2026-12-17T18:34:47.603,RUNNING,GO,Heading to Men's Restroom,,mens_restroom:0.89:0.59
+2026-12-17T18:34:47.876,DWELL,STOP,First BuzzBee Delivery Done!,BEEP,mens_restroom:0.89:0.59
+2026-12-17T18:34:50.825,DWELL,STOP,All BuzzBee Delivery Done!,BEEP,womens_restroom:0.93:0.80
+2026-12-17T18:34:54.022,RUNNING,GO,Heading to the Exit,,exit:0.87:0.13
+2026-12-17T18:34:59.698,RUNNING,GO,BuzzBee's Done There,,womens_restroom:0.91:0.75
+2026-12-17T18:35:05.573,RUNNING,GO,Heading to the Exit,,exit:0.81:0.08;mens_restroom:0.74:0.61;exit:0.65:0.18;exit:0.61:0.10
+2026-12-17T18:35:05.740,RUNNING,GO,BuzzBee's Done There,,exit:0.81:0.08;mens_restroom:0.74:0.61;exit:0.65:0.18;exit:0.61:0.10
+2026-12-17T18:35:08.634,RUNNING,GO,Heading to the Exit,,slippery_floor:0.94:0.35
+2026-12-17T18:35:08.823,RUNNING,SLOW,BuzzBee is Slowing Down,,slippery_floor:0.94:0.35
+2026-12-17T18:35:11.596,RUNNING,GO,Heading to the Exit,,
+2026-12-17T18:35:17.870,RUNNING,SLOW,BuzzBee is Slowing Down,,slippery_floor:0.96:0.29
+2026-12-17T18:35:20.699,RUNNING,GO,Heading to the Exit,,exit:0.90:0.05
+2026-12-17T18:35:23.904,RUNNING,GO,BuzzBee's Done There,,womens_restroom:0.93:1.00
+2026-12-17T18:35:26.739,RUNNING,GO,Heading to the Exit,,exit:0.82:0.03
+2026-12-17T18:35:33.015,NOENTRY_PAUSE,STOP,BuzzBee Can't Go Here,,no_entry:0.91:0.37;no_entry:0.89:0.39
+2026-12-17T18:35:34.623,TURNING,TURN,BuzzBee Can't Go Here,,no_entry:0.91:0.37;no_entry:0.89:0.39
+2026-12-17T18:35:36.379,RUNNING,GO,Heading to the Exit,,exit:0.86:0.06
+2026-12-17T18:35:38.951,RUNNING,SLOW,BuzzBee is Slowing Down,,slippery_floor:0.94:0.23
+2026-12-17T18:35:41.764,RUNNING,GO,Heading to the Exit,,womens_restroom:0.81:0.85
+2026-12-17T18:35:41.963,RUNNING,GO,BuzzBee's Done There,,womens_restroom:0.81:0.85
+2026-12-17T18:35:44.854,RUNNING,GO,Heading to the Exit,,exit:0.84:0.07
+2026-12-17T18:35:48.042,RUNNING,SLOW,BuzzBee is Slowing Down,,slippery_floor:0.95:0.41
+2026-12-17T18:35:50.861,RUNNING,GO,Heading to the Exit,,exit:0.94:0.37
+2026-12-17T18:35:51.290,FINISHED,STOP,BuzzBee's Done for the Day!,,exit:0.94:0.37

@@ -1,0 +1,22 @@
+UNSEEN evaluation: dataset/unseen_aug (100 images)  weights=models/best.pt
+
+Standard metrics (conf 0.001, IoU 0.5 / 0.5-0.95):
+  mAP50    0.719
+  mAP50-95 0.580
+  precision 0.850   recall 0.645
+  per class mAP50:
+    exit             0.645
+    mens_restroom    0.449
+    womens_restroom  0.520
+    no_entry         0.985
+    slippery_floor   0.995
+
+Robot view at conf >= 0.5 (IoU >= 0.5), 100 signs:
+  correct 52/100 = 52.0%   wrong class 3   missed 45   false-alarm boxes 2
+  per class (correct / total):
+    exit              10 /  20 = 50%
+    mens_restroom      3 /  20 = 15%
+    womens_restroom    1 /  20 = 5%
+    no_entry          19 /  20 = 95%
+    slippery_floor    19 /  20 = 95%
+  mistakes saved as pictures in results\unseen\aug20\mistakes/
