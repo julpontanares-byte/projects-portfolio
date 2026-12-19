@@ -114,21 +114,23 @@ Individual Google Colab notebooks from the Computer Vision course are in [`cv-la
 
 ```
 projects-portfolio/
-├── README.md            # this file
-├── BuzzBee/             # computer vision: YOLOv8 sign recognition
-├── campusKubo/          # Flet app: boarding house finder
-├── focusBreakerv2/      # productivity timer app
-└── cv-labs/             # Computer Vision laboratory activities (Colab notebooks)
+├── README.md
+├── BuzzBee/
+│   ├── midterm version/    # Indoor sign recognition
+│   └── final version/      # Autonomous delivery robot
+├── campusKubo/             # Boarding house finder
+├── focusBreakerv2/         # Productivity timer app
+└── cv-labs/                # Computer Vision laboratory activities
 ```
 
-Each folder contains its own README with installation steps, usage, and documentation.
+Each project contains documentation, source code, installation steps, and usage instructions.
 
 ## Topics
 
-`computer-vision` · `yolov8` · `object-detection` · `deep-learning` · `opencv` · `python` · `robotics` · `portfolio`
+`computer-vision` · `yolov8` · `object-detection` · `deep-learning` · `opencv` · `python` · `robotics` · `esp32` · `iot` · `autonomous-robot` · `portfolio`
 
 ## Notes and attribution
 
 - These projects were developed with teammates. Each project's folder was imported with its full commit history, so the original contributors are credited in the Git log.
-- The BuzzBee dataset is based on *KPDL – The Indoor Signs* (Roboflow Universe, CC BY-NC-SA 4.0), used for non-commercial coursework with attribution.
+- The BuzzBee project uses publicly available Roboflow datasets and independently collected unseen test images. Dataset sources, licenses, and attribution are documented in the [Dataset README](BuzzBee/final%20version/dataset/README.md).
 - Ultralytics YOLOv8 and OpenCV are used under their respective licenses.
