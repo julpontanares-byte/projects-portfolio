@@ -5,13 +5,13 @@
 
 ## Bumblebee na Pink Group
 
-| Member |
-|---|
-| Ven John Rey Lavapie |
-| Ivy Pauline Muit |
-| Ayelyn Janne Panliboton |
-| Juliet Pontanares |
-| Rhea Lizza Sanglay |
+| Member | GitHub profile |
+|---|---|
+| Ven John Rey Lavapie | [github.com/username](https://github.com/username) |
+| Ivy Pauline Muit | [github.com/username](https://github.com/username) |
+| Ayelyn Janne Panliboton | [github.com/username](https://github.com/username) |
+| Juliet Pontanares | [github.com/username](https://github.com/julpontanares-byte) |
+| Rhea Lizza Sanglay | [github.com/username](https://github.com/username) |
 
 **Assigned Group Project Specialization:** Specialization 4 - Vision-Based Autonomous Delivery Robot.
 
@@ -239,6 +239,37 @@ To rebuild the dataset or retrain, see [`dataset/README.md`](dataset/README.md) 
 
 ## Sample results
 
+### Training curves (YOLOv8n, 100 epochs, best epoch 89)
+
+<p align="center"><img src="results/training/v1/results.svg" alt="YOLOv8n training curves" width="900"></p>
+
+### Confusion matrices (normalised, YOLOv8n)
+
+| Validation split (100 images) | Test split (102 images) |
+|---|---|
+| <img src="results/evaluation/v1/valid/confusion_matrix_normalized.svg" alt="Validation confusion matrix" width="420"> | <img src="results/evaluation/v1/test/confusion_matrix_normalized.svg" alt="Test confusion matrix" width="420"> |
+
+The "background" row and column come from the very low confidence (0.001) that Ultralytics uses when it evaluates; the robot itself only acts on detections of 0.5 or more.
+Counts instead of fractions: `results/evaluation/v1/valid/confusion_matrix.svg` and `results/evaluation/v1/test/confusion_matrix.svg`.
+
+### Unseen set (67 photos taken by us, never used for training or validation)
+
+| Confusion matrix at the robot's threshold (confidence 0.5) | Precision-recall curve (all classes) |
+|---|---|
+| <img src="results/unseen/orig/robot_view_confusion.png" alt="Unseen confusion matrix at conf 0.5" width="420"> | <img src="results/unseen/orig/val/BoxPR_curve.png" alt="Unseen PR curve" width="420"> |
+
+### Precision-recall curves and predictions
+
+| Test split PR curve | Validation split PR curve |
+|---|---|
+| <img src="results/evaluation/v1/test/BoxPR_curve.svg" alt="Test PR curve" width="420"> | <img src="results/evaluation/v1/valid/BoxPR_curve.svg" alt="Validation PR curve" width="420"> |
+
+| Test split: model predictions | Unseen set: model predictions |
+|---|---|
+| <img src="results/evaluation/v1/test/val_batch0_pred.jpg" alt="Test predictions" width="420"> | <img src="results/unseen/orig/val/val_batch0_pred.jpg" alt="Unseen predictions" width="420"> |
+
+### Where the files are
+
 | | |
 |---|---|
 | Test confusion matrix (YOLOv8n) | `results/evaluation/v1/test/confusion_matrix.svg` |
@@ -273,4 +304,19 @@ photos, so test 1 is the main result. TODO: add the outcome of the delivery test
 
 ## Licence and attribution
 
-Code: TODO (choose a licence). Datasets are from Roboflow Universe under **CC BY 4.0**; see [`dataset/README.md`](dataset/README.md) for the required attribution.
+**Code and documentation:** Copyright (c) 2026 Bumblebee na Pink. All rights reserved.
+Created for coursework (Computer Vision, BS Computer Science 4A). This applies to our own code in `src/` and our documentation.
+It does not apply to the datasets or to Ultralytics YOLO, which keep their own licences below.
+
+**Datasets (cited as required):** the training images come from three public datasets on Roboflow Universe, all licensed
+**CC BY 4.0** (https://creativecommons.org/licenses/by/4.0/). We modified them: classes remapped by name,
+duplicates removed, images regrouped and split 70/15/15, and the training split balanced with offline augmentation.
+
+1. g-lcuz4. (2026). *KPDL - The Indoor Signs 2* (Version 3). Roboflow Universe. https://universe.roboflow.com/g-lcuz4/kpdl-the-indoor-signs-2/dataset/3
+2. nspectra. (2026). *Exit Sign* (Version 1). Roboflow Universe. https://universe.roboflow.com/nspectra/exit-sign-wpguc/dataset/1
+3. International Islamic University Malaysia. (2026). *Signage Detection* (Version 5). Roboflow Universe. https://universe.roboflow.com/international-islamic-university-malaysia-gqhje/signage-detection/dataset/5
+
+The **unseen** test photos (`dataset/unseen/`) were taken and annotated by our group (annotation tool: makesense.ai).
+
+**Model and tools:** `models/best.pt` is YOLOv8n from [Ultralytics](https://github.com/ultralytics/ultralytics) (AGPL-3.0), fine-tuned by us.
+The Midterm version used a different dataset (KPDL v11, CC BY-NC-SA 4.0); see `../midterm version/README.md`.
