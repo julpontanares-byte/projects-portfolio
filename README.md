@@ -11,7 +11,7 @@ This repository collects the team projects, collaborations, and laboratory activ
 
 | Project | Type | What it does | Main tech | Folder | Original repo |
 |---|---|---|---|---|---|
-| **BuzzBee** | Computer Vision (team) | Vision-based sign recognition for a 4WD delivery robot | Python, YOLOv8, PyTorch, OpenCV | [`BuzzBee/`](BuzzBee/) | [pau-827/BuzzBee](https://github.com/pau-827/BuzzBee) |
+| **BuzzBee** | Computer Vision (team) | Autonomous 4WD delivery robot with real-time sign detection, delivery decisions, and obstacle avoidance | Python, YOLOv8, PyTorch, OpenCV, ESP32 | [`BuzzBee/`](BuzzBee/) | [pau-827/BuzzBee](https://github.com/pau-827/BuzzBee) |
 | **campusKubo** | Application Development (team) | Boarding house and bedspace finder for students, with Tenant, Manager, and Admin portals | Python, Flet, SQLite, Argon2 | [`campusKubo/`](campusKubo/) | [ferenimedez-stab/campusKubo-Boarding-Bedspace-Finder-for-Students](https://github.com/ferenimedez-stab/campusKubo-Boarding-Bedspace-Finder-for-Students) |
 | **FocusBreaker** | Desktop app (team) | Customizable productivity timer with scheduled breaks, streaks, and work modes | Python, PySide6 / Flet, SQLite | [`focusBreakerv2/`](focusBreakerv2/) | [ferenimedez-stab/focusBreakerv2](https://github.com/ferenimedez-stab/focusBreakerv2) |
 
@@ -24,36 +24,43 @@ This repository collects the team projects, collaborations, and laboratory activ
 **Team:** Ven John Rey Lavapie, Ivy Pauline Muit, Ayelyn Janne Panliboton, Juliet Pontanares, Rhea Lizza Sanglay
 
 ### Overview
-A camera-based system that detects and recognizes five types of indoor signs so a delivery robot can tell where to stop and what to avoid. The same destination sign means *stop* or *continue* depending on the robot's assigned destination.
+
+BuzzBee is a camera-based autonomous delivery robot that recognizes five indoor sign classes and uses real-time detections to determine its movements. It navigates toward assigned delivery destinations, avoids restricted areas and obstacles, and stops at the exit after completing its deliveries.
 
 | Class | Meaning |
 |---|---|
-| `exit` | Exit sign (destination marker) |
-| `mens_restroom` | Men's restroom (destination marker) |
-| `womens_restroom` | Women's restroom (destination marker) |
-| `no_entry` | Restricted area (always stop and turn away) |
+| `exit` | Final destination after completing deliveries |
+| `mens_restroom` | Delivery destination |
+| `womens_restroom` | Delivery destination |
+| `no_entry` | Restricted area (stop and turn away) |
 | `slippery_floor` | Hazard (slow down) |
 
 ### Methodology
-1. **Dataset:** KPDL – The Indoor Signs (Roboflow Universe), cleaned from 7 to 5 classes (686 images), plus our own 35 unseen test photos.
-2. **Preprocessing:** resize and letterbox to 640×640, BGR to RGB, and scale pixels to 0–1. Training used the Ultralytics default augmentation (mosaic, flip, color jitter, scaling).
-3. **Model:** YOLOv8n fine-tuned from COCO-pretrained weights (transfer learning), trained for 50 epochs on Google Colab (Tesla T4).
-4. **Evaluation:** precision, recall, mAP, and confusion matrices on the held-out test split and on a separate unseen set.
-5. **Output:** bounding boxes, class labels, and confidence scores on images or live webcam frames, plus a simulated decision step (stop, slow down, continue).
+
+1. **Dataset:** Three public Roboflow datasets, cleaned and balanced into 1,499 training images, 100 validation images, and 102 test images, with 67 independently collected unseen photos.
+2. **Preprocessing:** Duplicate removal, class balancing, image augmentation, and 640×640 input resizing.
+3. **Model:** YOLOv8n fine-tuned from COCO-pretrained weights using transfer learning on Google Colab, with up to 100 training epochs and early stopping.
+4. **Evaluation:** Precision, recall, F1-score, mAP, and confusion matrices across validation, test, and unseen datasets.
+5. **Decision-making:** Real-time sign detection, consecutive-frame confirmation, destination tracking, and camera-based obstacle avoidance.
+6. **Robot control:** Wi-Fi communication between the vision system and ESP32 for motor control, LED indicators, and buzzer signals.
 
 ### Results
 
-| Set | Precision | Recall | mAP@0.5 | mAP@0.5:0.95 |
-|---|---|---|---|---|
-| Test split (104 images) | 0.923 | 0.932 | 0.957 | 0.812 |
-| Unseen set (35 images) | 0.747 | 0.329 | 0.327 | 0.211 |
+| Set | Precision | Recall | F1-score | mAP@0.5 | mAP@0.5:0.95 |
+|---|---|---|---|---|---|
+| Validation (100 images) | 0.965 | 0.960 | 0.962 | 0.989 | 0.818 |
+| Test split (102 images) | 0.944 | 0.932 | 0.938 | 0.962 | 0.758 |
+| Unseen set (67 images) | 0.844 | 0.652 | 0.736 | 0.734 | 0.608 |
 
-The model performs very well on the held-out test split but drops on our own unseen photos. `slippery_floor` generalizes well (mAP@0.5 of 0.995 on the unseen set), while restroom and no-entry signs are often missed or labeled `exit`. More varied training images would be needed to fix this.
+The final model achieved strong performance on the validation and test datasets. Performance decreased on independently collected robot-camera images, particularly for unfamiliar restroom and exit signs. This highlights the need for more diverse training data to improve real-world generalization.
 
 ### Status
-Midterm stage (SEE → RECOGNIZE) is complete. Robot hardware, motor control, and autonomous behavior belong to the Final stage.
 
-**Details, setup, and usage:** [`BuzzBee/README.md`](BuzzBee/README.md)
+Final-stage implementation integrates the SEE → DECIDE → ACT workflow, including live sign recognition, autonomous delivery logic, camera-based obstacle avoidance, and ESP32 motor control. Further testing is needed to evaluate delivery reliability under different indoor conditions.
+
+**Details, setup, and usage:**
+- [Final Version](BuzzBee/final%20version/README.md)
+- [Midterm Version](BuzzBee/midterm%20version/README.md)
 
 ---
 
