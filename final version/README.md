@@ -10,7 +10,7 @@
 | Ven John Rey Lavapie | [github.com/username](https://github.com/username) |
 | Ivy Pauline Muit | [github.com/username](https://github.com/username) |
 | Ayelyn Janne Panliboton | [github.com/username](https://github.com/username) |
-| Juliet Pontanares | [github.com/username](https://github.com/username) |
+| Juliet Pontanares | [github.com/username](https://github.com/julpontanares-byte) |
 | Rhea Lizza Sanglay | [github.com/username](https://github.com/username) |
 
 **Assigned Group Project Specialization:** Specialization 4 - Vision-Based Autonomous Delivery Robot.
