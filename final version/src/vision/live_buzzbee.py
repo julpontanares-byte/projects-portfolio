@@ -382,11 +382,13 @@ class FloorGuard:
     edge moves down into the band and the share of floor in the band's centre drops. If the centre is not
     free enough, GO/SLOW is replaced by a spin toward the side with more floor, until the centre is free again.
     Signs, STOP and TURN commands from the Brain pass through untouched."""
+    GAP = 3                                  # this many floor-less rows in a row ends a column's free path (grout lines are thinner)
     SMALL = (160, 120)                       # analysis size (fast on a laptop CPU)
-    PATCH = (0.78, 0.94, 0.35, 0.65)         # calibration patch: rows, cols (fractions) = floor just ahead of the robot
+    PATCH = (0.72, 0.94, 0.30, 0.70)         # calibration patch: rows, cols (fractions) = floor just ahead of the robot
 
-    def __init__(self, band_top=0.62, floor_min=0.55, timeout=15.0):
-        self.band_top, self.floor_min, self.timeout = band_top, floor_min, timeout
+    def __init__(self, band_top=0.62, floor_min=0.55, timeout=15.0, side_min=0.35, back_time=0.6, min_turn=0.4):
+        self.band_top, self.floor_min, self.timeout, self.side_min = band_top, floor_min, timeout, side_min
+        self.back_time, self.min_turn = back_time, min_turn   # reverse for back_time s, then turn at least min_turn s
         self.mean = self.tol = None
         self.mask = None
         self.fr = (1.0, 1.0, 1.0)            # floor share in the left / centre / right third of the near band
@@ -414,7 +416,11 @@ class FloorGuard:
         print(f"[FLOOR] calibrated (Lab mean {self.mean.round(0).tolist()}, tolerance {self.tol.round(0).tolist()})")
 
     def update(self, cv2, frame):
-        """Measure the floor share in the near band. Call once per frame."""
+        """Measure how much of each box is free. Call once per frame.
+        For every image column, walk UP from the bottom of the image while the pixels still look like floor.
+        A column is 'free' only if its floor reaches the trigger line (--floor-row) without a break. So a thin
+        bar lying across the floor ends every column it crosses, however thin it is. Each box's number is the
+        share of its columns that are free."""
         import numpy as np
         if not self.calibrated:
             self.mask = None
@@ -425,12 +431,33 @@ class FloorGuard:
         m = cv2.morphologyEx(m, cv2.MORPH_OPEN, np.ones((3, 3), "uint8"))
         self.mask = m
         h, w = m.shape
-        band = m[int(h * self.band_top):int(h * 0.97)]
+        alive = np.ones(w, bool)
+        gap = np.zeros(w, int)
+        for y in range(int(h * 0.97) - 1, int(h * self.band_top) - 1, -1):
+            gap = np.where(m[y] == 0, gap + 1, 0)
+            alive &= gap < self.GAP
+        free = alive.astype(float)
         t = w // 3
-        self.fr = (float(band[:, :t].mean()), float(band[:, t:2 * t].mean()), float(band[:, 2 * t:].mean()))
+        self.fr = (float(free[:t].mean()), float(free[t:2 * t].mean()), float(free[2 * t:].mean()))
 
     def reset(self):
         self.blocked, self.low, self.ok = False, 0, 0
+
+    def _want(self, margin=0.0):
+        """Which way the car should turn for the current three box values (None = path is fine).
+        Centre box blocked  -> turn toward the freer side.
+        Only the LEFT box blocked  -> turn right.   Only the RIGHT box blocked -> turn left.
+        Both side boxes blocked but the centre is free = a gap between obstacles -> keep going."""
+        l, c, r = self.fr
+        left_bad = l < self.side_min + margin if self.side_min > 0 else False
+        right_bad = r < self.side_min + margin if self.side_min > 0 else False
+        if c < self.floor_min + margin:
+            return "TURNL" if l > r else "TURN"
+        if left_bad and not right_bad:
+            return "TURN"
+        if right_bad and not left_bad:
+            return "TURNL"
+        return None
 
     def filter(self, cmd, now):
         """Returns the command that is safe to send."""
@@ -439,15 +466,18 @@ class FloorGuard:
             return cmd
         if not self.calibrated:
             return "STOP"                                  # never drive without knowing what the floor looks like
-        centre = self.fr[1]
         if not self.blocked:
-            self.low = self.low + 1 if centre < self.floor_min else 0
+            want = self._want()
+            self.low = self.low + 1 if want else 0
             if self.low >= 2:                               # 2 frames in a row, so one bad frame does nothing
-                self.blocked, self.ok, self.since = True, 0, now
-                self.dir = "TURNL" if self.fr[0] > self.fr[2] else "TURN"   # spin toward the freer side
-                print(f"[FLOOR] blocked (L{self.fr[0]:.2f} C{centre:.2f} R{self.fr[2]:.2f}) -> {self.dir}")
+                self.blocked, self.ok, self.since, self.dir = True, 0, now, want
+                l, c, r = self.fr
+                print(f"[FLOOR] blocked (L{l:.2f} C{c:.2f} R{r:.2f}) -> {self.dir}")
         else:
-            self.ok = self.ok + 1 if centre > self.floor_min + 0.15 else 0
+            if now - self.since >= self.back_time + self.min_turn:      # always finish the back-up and a short turn first
+                self.ok = self.ok + 1 if self._want(0.15) is None else 0   # must be clearly free again
+            else:
+                self.ok = 0
             if self.ok >= 2:
                 self.blocked = False
                 self.low = 0
@@ -456,6 +486,9 @@ class FloorGuard:
             if now - self.since > self.timeout:
                 self.status = "STUCK - stopped (press C on clear floor)"
                 return "STOP"
+            if now - self.since < self.back_time:
+                self.status = "OBSTACLE - backing up"
+                return "BACK"
             self.status = f"OBSTACLE - turning {'left' if self.dir == 'TURNL' else 'right'}"
             return self.dir
         self.status = "path clear"
@@ -475,14 +508,16 @@ class FloorGuard:
             bad[:y0] = False
             bad[y1:] = False
             out[bad] = (0.65 * out[bad] + 0.35 * red[bad]).astype("uint8")
-        col = (0, 0, 255) if self.blocked or not self.calibrated else (0, 200, 0)
-        cv2.rectangle(out, (0, y0), (w - 1, y1), col, 2)
-        for i in (1, 2):
-            cv2.line(out, (w * i // 3, y0), (w * i // 3, y1), col, 1)
         sc = h / 480.0
-        for i, v in enumerate(self.fr):
-            cv2.putText(out, f"{v:.2f}", (w * i // 3 + 8, y0 + int(24 * sc)), cv2.FONT_HERSHEY_SIMPLEX, 0.7 * sc, col, 2)
-        cv2.putText(out, self.status, (8, int(28 * sc)), cv2.FONT_HERSHEY_SIMPLEX, 0.7 * sc, col, 2)
+        limits = (self.side_min if self.side_min > 0 else -1, self.floor_min, self.side_min if self.side_min > 0 else -1)
+        for i, v in enumerate(self.fr):                   # each box is green when free, red when it counts as blocked
+            bad = (not self.calibrated) or v < limits[i]
+            col = (0, 0, 255) if bad else (0, 200, 0)
+            x0, x1 = w * i // 3, w * (i + 1) // 3
+            cv2.rectangle(out, (x0 + 1, y0), (x1 - 2, y1), col, 2)
+            cv2.putText(out, f"{v:.2f}", (x0 + 8, y0 + int(24 * sc)), cv2.FONT_HERSHEY_SIMPLEX, 0.7 * sc, col, 2)
+        scol = (0, 0, 255) if self.blocked or not self.calibrated else (0, 200, 0)
+        cv2.putText(out, self.status, (8, int(28 * sc)), cv2.FONT_HERSHEY_SIMPLEX, 0.7 * sc, scol, 2)
         return out
 
 
@@ -601,7 +636,7 @@ def run(a, detector=None):
         sys.exit(f"Cannot open video source {a.source}\n"
                 "Phone stream: check the app is started ('Start server'), phone and laptop are on the SAME Wi-Fi,\n"
                 "and open the URL in a browser first. IP Webcam alternative: --path /videofeed")
-    guard = None if (folder or a.no_avoid) else FloorGuard(a.floor_row, a.floor_min, a.avoid_timeout)
+    guard = None if (folder or a.no_avoid) else FloorGuard(a.floor_row, a.floor_min, a.avoid_timeout, a.side_min, a.back_time)
     cur_frame = [None]
     cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
     is_stream = isinstance(src, int) or str(src).lower().startswith(("http", "rtsp"))
@@ -808,7 +843,7 @@ def selftest():
             y0, x0, x1 = wall
             f[y0:, x0:x1] = (40, 40, 200)                    # a wall-coloured obstacle in front
         return f
-    g = FloorGuard()
+    g = FloorGuard(back_time=0)
     g.update(cv2, scene())
     assert g.filter("GO", 0.0) == "STOP", "no calibration -> no driving"
     print("PASS floor guard: refuses to drive before the floor is learned")
@@ -825,6 +860,39 @@ def selftest():
         g.update(cv2, scene()); c = g.filter("GO", 3.0 + i * 0.1)
     assert c == "GO", c
     print("PASS floor guard: STOP passes through; clear again -> GO")
+    gs = FloorGuard(back_time=0); gs.calibrate(cv2, scene())
+    for i in range(3):
+        gs.update(cv2, scene((300, 0, 200))); c = gs.filter("GO", 10.0 + i * 0.1)
+    assert c == "TURN", c
+    print("PASS floor guard: obstacle only in the LEFT box -> turns right")
+    gs = FloorGuard(back_time=0); gs.calibrate(cv2, scene())
+    for i in range(3):
+        gs.update(cv2, scene((300, 440, 640))); c = gs.filter("GO", 20.0 + i * 0.1)
+    assert c == "TURNL", c
+    print("PASS floor guard: obstacle only in the RIGHT box -> turns left")
+    gs = FloorGuard(side_min=0, back_time=0); gs.calibrate(cv2, scene())
+    for i in range(3):
+        gs.update(cv2, scene((300, 0, 200))); c = gs.filter("GO", 30.0 + i * 0.1)
+    assert c == "GO", c
+    print("PASS floor guard: --side-min 0 ignores the side boxes")
+    gs = FloorGuard(back_time=0); gs.calibrate(cv2, scene())
+    gap = scene(); gap[300:, 0:200] = (40, 40, 200); gap[300:, 440:] = (40, 40, 200)
+    for i in range(3):
+        gs.update(cv2, gap); c = gs.filter("GO", 40.0 + i * 0.1)
+    assert c == "GO", c
+    print("PASS floor guard: obstacles on both sides, free centre -> drives through the gap")
+    gb = FloorGuard(); gb.calibrate(cv2, scene())
+    outs = []
+    for t_, sc_ in ((0.0, wall), (0.1, wall), (0.4, wall), (0.8, wall), (0.9, None), (1.0, None), (1.1, None), (1.2, None)):
+        gb.update(cv2, sc_ if sc_ is not None else scene()); outs.append(gb.filter("GO", t_))
+    assert outs == ["GO", "BACK", "BACK", "TURNL", "TURNL", "TURNL", "TURNL", "GO"], outs
+    print("PASS floor guard: obstacle -> backs up first, then turns, then resumes once clear")
+    bar = scene(); bar[330:350, :] = (150, 90, 190)           # thin low bar across the whole path, floor on both sides of it
+    gt = FloorGuard(back_time=0); gt.calibrate(cv2, scene())
+    for i in range(3):
+        gt.update(cv2, bar); c = gt.filter("GO", 50.0 + i * 0.1)
+    assert c in ("TURN", "TURNL") and gt.fr[1] < 0.2, (c, gt.fr)
+    print("PASS floor guard: a thin low bar across the path is detected")
     g2 = FloorGuard(timeout=2.0); g2.calibrate(cv2, scene())
     for i in range(3):
         g2.update(cv2, wall); g2.filter("GO", 0.1 * i)
@@ -844,8 +912,10 @@ def main():
     ap.add_argument("--dest", choices=list(DESTS), default="both",
                     help="both = men's + women's restroom then exit | mens | womens | exit (press D to change while stopped)")
     ap.add_argument("--no-avoid", action="store_true", help="turn off the camera-only wall/obstacle avoidance")
-    ap.add_argument("--floor-row", type=float, default=0.62, help="top of the near band as a fraction of image height (lower number = reacts to walls earlier)")
-    ap.add_argument("--floor-min", type=float, default=0.55, help="minimum floor share in the centre of the band (higher = reacts earlier)")
+    ap.add_argument("--floor-row", type=float, default=0.62, help="the trigger line, as a fraction of image height from the top. An obstacle whose base is lower than this line (closer) counts. Lower number = reacts earlier")
+    ap.add_argument("--floor-min", type=float, default=0.55, help="minimum share of the centre box that must be free before the car reacts (higher = reacts earlier)")
+    ap.add_argument("--side-min", type=float, default=0.35, help="minimum floor share in the LEFT/RIGHT boxes; an obstacle only in the left box turns right and vice versa (0 = ignore the side boxes)")
+    ap.add_argument("--back-time", type=float, default=0.6, help="seconds to reverse before turning away from an obstacle (0 = no reversing)")
     ap.add_argument("--avoid-timeout", type=float, default=15.0, help="seconds of avoiding before the robot gives up and stops")
     ap.add_argument("--esp-ip", default=None, help="ESP32 IP address (printed in its Serial Monitor); omit for dry run")
     ap.add_argument("--esp-port", type=int, default=4210)
