@@ -8,10 +8,10 @@
 | Member | GitHub profile |
 |---|---|
 | Ven John Rey Lavapie | [github.com/username](https://github.com/username) |
-| Ivy Pauline Muit | [github.com/username](https://github.com/username) |
+| Ivy Pauline Muit | [github.com/pau-827](https://github.com/pau-827) |
 | Ayelyn Janne Panliboton | [github.com/username](https://github.com/username) |
-| Juliet Pontanares | [github.com/username](https://github.com/julpontanares-byte) |
-| Rhea Lizza Sanglay | [github.com/username](https://github.com/username) |
+| Juliet Pontanares | [github.com/julpontanares-byte](https://github.com/julpontanares-byte) |
+| Rhea Lizza Sanglay | [github.com/rhsanglay-gif](https://github.com/rhsanglay-gif) |
 
 **Assigned Group Project Specialization:** Specialization 4 - Vision-Based Autonomous Delivery Robot.
 
@@ -28,6 +28,21 @@ what the live camera sees.
 **Destination:** by default BuzzBee must reach both restrooms and then the exit (`--dest both`). The operator can instead choose
 `--dest mens`, `--dest womens` (one restroom, then the exit) or `--dest exit` (straight to the exit), or press **D** while the robot is
 stopped. A restroom sign that is not part of the chosen destination is shown but not delivered to.
+
+### The BuzzBee Robot
+
+<table>
+  <tr>
+    <td align="center"><img src="assets/buzzbee_side.jpg" alt="BuzzBee robot, side view" width="360"></td>
+    <td align="center"><img src="assets/buzzbee_front.jpg" alt="BuzzBee robot, front view" width="360"></td>
+  </tr>
+  <tr>
+    <td align="center"><em>Side view</em></td>
+    <td align="center"><em>Front view</em></td>
+  </tr>
+</table>
+
+<p align="center"><em>The finished BuzzBee delivery robot. The phone camera sits on top of the body, behind the front.</em></p>
 
 ## System overview
 
@@ -295,12 +310,12 @@ photos, so test 1 is the main result. TODO: add the outcome of the delivery test
 | Source code | [`src/`](src/) |
 | Dataset information | [`dataset/README.md`](dataset/README.md) |
 | Trained model | [`models/`](models/README.md) |
-| Specialization test (delivery): runs, logs, video | [`results/tests/README.md`](results/tests/README.md) - video: TODO link |
+| Specialization test (delivery): runs, logs| [`results/tests/README.md`](results/tests/README.md) -demo video link found in final report appendix [`report/`](report/)|
 | Unseen-set evaluation (67 photos) | [`results/unseen/README.md`](results/unseen/README.md), replay logs in [`results/unseen_test/`](results/unseen_test/README.md) |
 | ESP32 firmware, wiring and commands | [`src/robot/README.md`](src/robot/README.md) |
 | Photos, screenshots, SEE-DECIDE-ACT evidence | [`demonstration/README.md`](demonstration/README.md) |
 | Robot components and current build | [`demonstration/BuzzBee_Delivery_Robot_Build.pdf`](demonstration/BuzzBee_Delivery_Robot_Build.pdf) |
-| Final report | [`report/`](report/) (TODO) |
+| Final report | [`report/`](report/) |
 
 ## Licence and attribution
 
