@@ -117,7 +117,7 @@ Without `--esp-ip` the Final program only prints its commands (dry run). The ful
 | Material | Location |
 |---|---|
 | Midterm report | [`midterm version/report/`](https://github.com/pau-827/BuzzBee/tree/main/midterm%20version/report) |
-| Final report | TODO: link or file |
+| Final report | TODO: [`final version/report/`](https://docs.google.com/document/d/1_ccVRJrJ1Umh2-S-eBz2RlaitZrZPLVCnJYRb-Z7wts/edit?usp=sharing)|
 | Final test logs and evidence | [`final version/results/tests/`](final%20version/results/tests/README.md) and [`final version/demonstration/`](final%20version/demonstration/README.md) |
 | Robot hardware, wiring and firmware | [`final version/src/robot/README.md`](final%20version/src/robot/README.md) |
 | Datasets and licenses | [`final version/dataset/README.md`](final%20version/dataset/README.md) (three Roboflow datasets, CC BY 4.0) and [`midterm version/dataset/README.md`](midterm%20version/dataset/README.md) (KPDL v11, CC BY-NC-SA 4.0) |
