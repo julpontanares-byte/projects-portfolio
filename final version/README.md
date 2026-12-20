@@ -310,7 +310,7 @@ photos, so test 1 is the main result. TODO: add the outcome of the delivery test
 | Source code | [`src/`](src/) |
 | Dataset information | [`dataset/README.md`](dataset/README.md) |
 | Trained model | [`models/`](models/README.md) |
-| Specialization test (delivery): runs, logs| [`results/tests/README.md`](results/tests/README.md) |
+| Specialization test (delivery): runs, logs| [`results/tests/README.md`](results/tests/README.md) -demo video link found in final report appendix [`report/`](report/)|
 | Unseen-set evaluation (67 photos) | [`results/unseen/README.md`](results/unseen/README.md), replay logs in [`results/unseen_test/`](results/unseen_test/README.md) |
 | ESP32 firmware, wiring and commands | [`src/robot/README.md`](src/robot/README.md) |
 | Photos, screenshots, SEE-DECIDE-ACT evidence | [`demonstration/README.md`](demonstration/README.md) |
