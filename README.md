@@ -8,7 +8,7 @@ BuzzBee is a delivery robot that reads indoor signs with a camera and decides wh
 
 | Member | GitHub profile |
 |---|---|
-| Ven John Rey Lavapie | [github.com/username](https://github.com/username) |
+| Ven John Rey Lavapie | [github.com/ven-62](https://github.com/ven-62) |
 | Ivy Pauline Muit | [github.com/pau-827](https://github.com/pau-827) |
 | Ayelyn Janne Panliboton | [github.com/vapieee](https://github.com/vapieee) |
 | Juliet Pontanares | [github.com/julpontanares-byte](https://github.com/julpontanares-byte) |
