@@ -14,7 +14,7 @@ BuzzBee is a delivery robot that reads indoor signs with a camera and decides wh
 | Juliet Pontanares | [github.com/julpontanares-byte](https://github.com/julpontanares-byte) |
 | Rhea Lizza Sanglay | [github.com/username](https://github.com/username) |
 
-## Meet BuzzBee
+## Meet Our BuzzBee
 
 <table>
   <tr>

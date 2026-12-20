@@ -29,7 +29,7 @@ what the live camera sees.
 `--dest mens`, `--dest womens` (one restroom, then the exit) or `--dest exit` (straight to the exit), or press **D** while the robot is
 stopped. A restroom sign that is not part of the chosen destination is shown but not delivered to.
 
-### The robot
+### The BuzzBee Robot
 
 <table>
   <tr>
