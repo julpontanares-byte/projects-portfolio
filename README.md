@@ -9,10 +9,25 @@ BuzzBee is a delivery robot that reads indoor signs with a camera and decides wh
 | Member | GitHub profile |
 |---|---|
 | Ven John Rey Lavapie | [github.com/username](https://github.com/username) |
-| Ivy Pauline Muit | [github.com/username](https://github.com/username) |
+| Ivy Pauline Muit | [github.com/username](https://github.com/pau-827) |
 | Ayelyn Janne Panliboton | [github.com/username](https://github.com/username) |
 | Juliet Pontanares | [github.com/julpontanares-byte](https://github.com/julpontanares-byte) |
 | Rhea Lizza Sanglay | [github.com/username](https://github.com/username) |
+
+## Meet BuzzBee
+
+<table>
+  <tr>
+    <td align="center"><img src="assets/buzzbee_side.jpg" alt="BuzzBee robot, side view" width="360"></td>
+    <td align="center"><img src="assets/buzzbee_front.jpg" alt="BuzzBee robot, front view" width="360"></td>
+  </tr>
+  <tr>
+    <td align="center"><em>Side view</em></td>
+    <td align="center"><em>Front view</em></td>
+  </tr>
+</table>
+
+<p align="center"><em>BuzzBee, our vision-based 4WD delivery robot, in its finished body.</em></p>
 
 ## What is in this repository
 
@@ -101,7 +116,7 @@ Without `--esp-ip` the Final program only prints its commands (dry run). The ful
 
 | Material | Location |
 |---|---|
-| Midterm report | [`midterm version/report/`] |
+| Midterm report | [`midterm version/report/`](https://github.com/pau-827/BuzzBee/tree/main/midterm%20version/report) |
 | Final report | TODO: link or file |
 | Final test logs and evidence | [`final version/results/tests/`](final%20version/results/tests/README.md) and [`final version/demonstration/`](final%20version/demonstration/README.md) |
 | Robot hardware, wiring and firmware | [`final version/src/robot/README.md`](final%20version/src/robot/README.md) |

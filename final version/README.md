@@ -8,7 +8,7 @@
 | Member | GitHub profile |
 |---|---|
 | Ven John Rey Lavapie | [github.com/username](https://github.com/username) |
-| Ivy Pauline Muit | [github.com/username](https://github.com/username) |
+| Ivy Pauline Muit | [github.com/username](https://github.com/pau-827) |
 | Ayelyn Janne Panliboton | [github.com/username](https://github.com/username) |
 | Juliet Pontanares | [github.com/username](https://github.com/julpontanares-byte) |
 | Rhea Lizza Sanglay | [github.com/username](https://github.com/username) |
@@ -28,6 +28,21 @@ what the live camera sees.
 **Destination:** by default BuzzBee must reach both restrooms and then the exit (`--dest both`). The operator can instead choose
 `--dest mens`, `--dest womens` (one restroom, then the exit) or `--dest exit` (straight to the exit), or press **D** while the robot is
 stopped. A restroom sign that is not part of the chosen destination is shown but not delivered to.
+
+### The robot
+
+<table>
+  <tr>
+    <td align="center"><img src="assets/buzzbee_side.jpg" alt="BuzzBee robot, side view" width="360"></td>
+    <td align="center"><img src="assets/buzzbee_front.jpg" alt="BuzzBee robot, front view" width="360"></td>
+  </tr>
+  <tr>
+    <td align="center"><em>Side view</em></td>
+    <td align="center"><em>Front view</em></td>
+  </tr>
+</table>
+
+<p align="center"><em>The finished BuzzBee delivery robot. The phone camera sits on top of the body, behind the front.</em></p>
 
 ## System overview
 
