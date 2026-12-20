@@ -10,7 +10,7 @@
 | Ven John Rey Lavapie | [github.com/username](https://github.com/username) |
 | Ivy Pauline Muit | [github.com/username](https://github.com/pau-827) |
 | Ayelyn Janne Panliboton | [github.com/username](https://github.com/username) |
-| Juliet Pontanares | [github.com/username](https://github.com/julpontanares-byte) |
+| Juliet Pontanares | [github.com/julpontanares-byte](https://github.com/julpontanares-byte) |
 | Rhea Lizza Sanglay | [github.com/username](https://github.com/username) |
 
 **Assigned Group Project Specialization:** Specialization 4 - Vision-Based Autonomous Delivery Robot.
@@ -310,12 +310,12 @@ photos, so test 1 is the main result. TODO: add the outcome of the delivery test
 | Source code | [`src/`](src/) |
 | Dataset information | [`dataset/README.md`](dataset/README.md) |
 | Trained model | [`models/`](models/README.md) |
-| Specialization test (delivery): runs, logs, video | [`results/tests/README.md`](results/tests/README.md) - video: TODO link |
+| Specialization test (delivery): runs, logs| [`results/tests/README.md`](results/tests/README.md) |
 | Unseen-set evaluation (67 photos) | [`results/unseen/README.md`](results/unseen/README.md), replay logs in [`results/unseen_test/`](results/unseen_test/README.md) |
 | ESP32 firmware, wiring and commands | [`src/robot/README.md`](src/robot/README.md) |
 | Photos, screenshots, SEE-DECIDE-ACT evidence | [`demonstration/README.md`](demonstration/README.md) |
 | Robot components and current build | [`demonstration/BuzzBee_Delivery_Robot_Build.pdf`](demonstration/BuzzBee_Delivery_Robot_Build.pdf) |
-| Final report | [`report/`](report/) (TODO) |
+| Final report | [`report/`](report/) |
 
 ## Licence and attribution
 
