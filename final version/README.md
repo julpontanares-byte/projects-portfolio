@@ -11,7 +11,7 @@
 | Ivy Pauline Muit | [github.com/pau-827](https://github.com/pau-827) |
 | Ayelyn Janne Panliboton | [github.com/username](https://github.com/username) |
 | Juliet Pontanares | [github.com/julpontanares-byte](https://github.com/julpontanares-byte) |
-| Rhea Lizza Sanglay | [github.com/username](https://github.com/username) |
+| Rhea Lizza Sanglay | [github.com/rhsanglay-gif](https://github.com/rhsanglay-gif) |
 
 **Assigned Group Project Specialization:** Specialization 4 - Vision-Based Autonomous Delivery Robot.
 
